@@ -75,6 +75,10 @@ Semua WP-CLI/PHP berjalan sebagai user hosting situs. Database sudah dicadangkan
 10. Yang memang tidak bisa dikerjakan dari WordPress (email domain, akun Google/Ads, DNS, pembayaran,
     materi yang belum dikirim klien, menghubungi klien) — tandai `perlu_manusia` dengan alasan jelas.
     Jangan menandai `perlu_manusia` hanya karena pekerjaannya banyak.
+11. **Formulir (inquiry/kontak/pendaftaran) = Contact Form 7 saja**, kiriman cukup ke email situs.
+    **Jangan memasang Flamingo** (atau plugin lain yang menyimpan kiriman ke database WordPress) kecuali
+    form klien terang-terangan meminta kiriman disimpan/direkap di database/dashboard WordPress
+    (user 2026-11-27, cocomayainternational.com: "plugin untuk submit inquiries" ≠ simpan ke database).
 
 ## Selesai: tulis `{{KERJA}}/laporan.json`
 
