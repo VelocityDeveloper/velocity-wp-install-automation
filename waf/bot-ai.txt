@@ -87,3 +87,10 @@ firmablebot
 datalakecrawler
 epochal-search
 agentdatabot
+# 27 Nov 2026 (ukur 12 jam sanke+shiro, request PHP lolos): CREDBot ±390, MomentLeadsBot ±70, Paqlebot ±60,
+# TLDWPTechBot ±50, ArnorBot (dealright.ai) ±30 — scraper data perusahaan/lead/teknologi.
+credbot
+momentleadsbot
+paqlebot
+tldwptechbot
+arnorbot

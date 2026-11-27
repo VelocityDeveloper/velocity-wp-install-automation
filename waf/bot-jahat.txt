@@ -54,3 +54,5 @@ inboundlinks.win
 sitebot
 # Pemindai CVE-2026-119977 (/wp-content/upgrade/, 4 Nov)
 exploit-rce
+# 27 Nov 2026: "HuaweiCrawler" palsu di ujung UA Chrome acak (versi 72–103, platform campur iPhone/X11) — pemindai.
+huaweicrawler
