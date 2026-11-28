@@ -94,3 +94,11 @@ momentleadsbot
 paqlebot
 tldwptechbot
 arnorbot
+# 28 Nov 2026 (ukur 24 jam sanke+shiro, request PHP lolos): dulenobot ±19.000 (shiro 15,9rb), SiteTellsBot ±870,
+# CollecteEntreprisesBot ±210, LibrarianBot ±240, HiWolfsBot ±130, MixRankBot ±40 — scraper data perusahaan/lead.
+dulenobot
+sitetellsbot
+collecteentreprisesbot
+librarianbot
+hiwolfsbot
+mixrankbot
