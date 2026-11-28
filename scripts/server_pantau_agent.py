@@ -12,6 +12,10 @@ Aksi:
 - hapus_frozen {umur}: pesan frozen >= umur detik DISALIN dulu ke /root/velocity-cadangan/exim-frozen-<waktu>/ lalu exim -Mrm.
 - tahan_pengirim {pengirim} / lepas_pengirim {pengirim}: exim -Mf / -Mt semua pesan antrean dari pengirim itu (bisa dibalik).
 - jalankan_antrean: exim -q di latar (proses antrean sekali).
+- spam {jam}: rekap email keluar per pengirim (kirim/bounce/tunda, subjek terbanyak) + email masuk yang ditolak
+  (jenis, IP, domain tujuan, alasan) per jam, dari exim mainlog (+ mainlog.1) maks SPAM_MAKS byte. Hanya baca.
+- akun_bobol {jam}: akun yang login SMTP SUKSES dengan pola pelaku (banyak negara, kiriman uji pengecek sandi, semburan
+  dari IP luar negeri) + apakah sandinya sudah diganti sesudah login terakhir (log DirectAdmin). Hanya baca.
 """
 import base64
 import glob
@@ -47,7 +51,7 @@ def ada(cmd):
     return shutil.which(cmd) is not None
 
 
-def baca_mundur(path, batas, waktu):
+def baca_mundur(path, batas, waktu, maks=BACA_MAKS):
     """Baris berkas dari ekor ke belakang selama waktu(baris) >= batas (baris tanpa stempel dilewati)."""
     try:
         f = open(path, 'rb')
@@ -58,7 +62,7 @@ def baca_mundur(path, batas, waktu):
         pos = f.tell()
         sisa = b''
         dibaca = 0
-        while pos > 0 and dibaca < BACA_MAKS:
+        while pos > 0 and dibaca < maks:
             n = min(BLOK, pos)
             pos -= n
             f.seek(pos)
@@ -334,6 +338,220 @@ def periksa(p):
             'ddos': koneksi(), 'sistem': sistem(), 'detik': round(time.time() - mulai, 2)}
 
 
+# ---------- spam (halaman /server/spam) ----------
+SPAM_MAKS = 96 * 1024 * 1024
+JENIS_TOLAK = (  # urutan penting: SPF memuat 'not allowed to send', RBL memuat 'spam' (spamhaus)
+    ('rbl', ('spamhaus', 'barracuda', 'blocked by', 'blacklist', 'listed')),
+    ('spf', ('spf',)),
+    ('spam_isi', ('spam',)),
+    ('verifikasi_pengirim', ('sender verify',)),
+    ('helo', ('helo',)),
+    ('penerima_salah', ('unknown user', 'unrouteable', 'no such user', 'relay not permitted', 'mailbox unavailable')),
+)
+
+
+def jenis_tolak(k):
+    return next((j for j, kata in JENIS_TOLAK if any(x in k for x in kata)), 'lainnya')
+
+
+def alasan_ringkas(b):
+    m = re.search(r'rejected [^:]*: ?(.*)$', b)
+    a = m.group(1) if m else ''
+    a = re.sub(r'\([^)]*\)', '', a)
+    a = re.sub(r'[\w.+=-]+@[\w.-]+', '<email>', a)
+    a = re.sub(IP_RE, '<ip>', a)
+    return a.split(': Please')[0].strip()[:90] or '(tanpa alasan)'
+
+
+def spam(p):
+    jam = max(1, min(48, int(p.get('jam') or 24)))
+    kini = time.time()
+    batas = kini - jam * 3600
+    log = '/var/log/exim/mainlog' if os.path.exists('/var/log/exim/mainlog') else '/var/log/exim_mainlog'
+    if not os.path.exists(log):
+        return {'ok': True, 'ada': False}
+    ember = lambda w: int((kini - w) // 3600)  # 0 = jam terakhir
+    per_jam = [[0, 0] for _ in range(jam)]  # [keluar, ditolak]
+    pengirim, msg_pengirim, kirim = {}, {}, {}  # kirim: msgid -> [terkirim, bounce, tunda]
+    tolak = {'jenis': {}, 'ip': {}, 'domain': {}, 'alasan': {}, 'total': 0}
+    auth_ip, auth_gagal, terawal = {}, 0, kini
+    maks = SPAM_MAKS
+    for berkas in (log, log + '.1'):
+        if maks <= 0 or not os.path.exists(berkas):
+            break
+        jatah = maks
+        maks -= min(maks, os.path.getsize(berkas))
+        for b in baca_mundur(berkas, batas, w_iso, jatah):
+            w = w_iso(b)
+            terawal = min(terawal, w)
+            e = min(jam - 1, ember(w))
+            ms = b[20:].split(' ', 1)[0]
+            if ' <= ' in b:
+                m = re.search(r' A=\w+:(\S+)', b)
+                k = m.group(1) if m else None
+                if not k:
+                    m = re.search(r' U=(\S+) P=local', b)
+                    k = m.group(1) + ' (skrip lokal)' if m and m.group(1) not in AKUN_SISTEM else None
+                if not k:
+                    continue
+                x = pengirim.setdefault(k, {'pesan': 0, 'subjek': {}, 'ip': {}})
+                x['pesan'] += 1
+                m = re.search(r' T="((?:[^"\\]|\\.)*)"', b)
+                if m and len(x['subjek']) < 200:
+                    tambah(x['subjek'], m.group(1)[:80])
+                ip = ip_dari(b)
+                if ip and len(x['ip']) < 50:
+                    tambah(x['ip'], ip)
+                msg_pengirim[ms] = k
+                per_jam[e][0] += 1
+            elif ' => ' in b or ' -> ' in b or ' ** ' in b or ' == ' in b:
+                i = 0 if (' => ' in b or ' -> ' in b) else 1 if ' ** ' in b else 2
+                kirim.setdefault(ms, [0, 0, 0])[i] += 1
+            elif 'authenticator failed' in b:
+                auth_gagal += 1
+                ip = ip_dari(b)
+                if ip:
+                    tambah(auth_ip, ip)
+            elif ' rejected ' in b:
+                j = jenis_tolak(b.lower())
+                tolak['total'] += 1
+                per_jam[e][1] += 1
+                tambah(tolak['jenis'], j)
+                ip = ip_dari(b)
+                if ip and len(tolak['ip']) < 20000:
+                    tambah(tolak['ip'], ip)
+                m = re.search(r'RCPT <[^@>]*@([^>]+)>', b)
+                if m and len(tolak['domain']) < 20000:
+                    tambah(tolak['domain'], m.group(1).lower())
+                if len(tolak['alasan']) < 2000:
+                    tambah(tolak['alasan'], alasan_ringkas(b))
+        if terawal <= batas + 60:
+            break
+    for ms, n in kirim.items():
+        k = msg_pengirim.get(ms)
+        if k:
+            x = pengirim[k]
+            for i, kol in enumerate(('terkirim', 'bounce', 'tunda')):
+                x[kol] = x.get(kol, 0) + n[i]
+    keluar = []
+    for k, x in sorted(pengirim.items(), key=lambda v: -v[1]['pesan'])[:40]:
+        keluar.append({'pengirim': k, 'pesan': x['pesan'], 'terkirim': x.get('terkirim', 0), 'bounce': x.get('bounce', 0),
+                       'tunda': x.get('tunda', 0), 'subjek': teratas(x['subjek'], 3), 'ip': teratas(x['ip'], 3),
+                       'subjek_beda': len(x['subjek'])})
+    return {'ok': True, 'ada': True, 'jam': jam, 't': int(kini), 'cakupan_jam': round((kini - terawal) / 3600, 1),
+            'per_jam': list(reversed(per_jam)), 'keluar': keluar, 'pengirim_total': len(pengirim),
+            'auth_gagal': auth_gagal, 'auth_ip': teratas(auth_ip, 10),
+            'tolak': {'total': tolak['total'], 'jenis': teratas(tolak['jenis'], 10), 'ip': teratas(tolak['ip'], 15),
+                      'domain': teratas(tolak['domain'], 15), 'alasan': teratas(tolak['alasan'], 12)},
+            'antrean': antrean(), 'detik': round(time.time() - kini, 2)}
+
+
+# ---------- akun email dibobol (bagian Peretasan /server/pantau) ----------
+GEO_CSV = '/var/lib/csf/Geo/dbip-country-lite.csv'
+# Kiriman uji alat pengecek sandi curian sebelum spam: "NB1108", "biLLY #1952643310", "Delivering : true 14521448", teks acak.
+UJI_RE = re.compile(r'^(?:NB\d{3,}|\w+ #\d{6,}|Delivering : true.*|(?=[a-z0-9]*\d)(?=[a-z0-9]*[a-z])[a-z0-9]{14,}|.*test from smtp.*)$', re.I)
+RELAY_RESMI = ('.google.com', '.outlook.com')  # "kirim sebagai" Gmail/Outlook; dicek dari PTR (H=), BUKAN rentang IP (pelaku pakai VM Azure)
+# Login SMTP sukses: baris '<=' (diterima) dan 'rejected RCPT' sesudah login (mis. batas kirim DA habis) sama-sama memuat A=.
+AKUN_RE = re.compile(r'\sH=(\S*)[^\[]*\[([0-9a-fA-F.:]+)\].*? A=\w+:(\S+)')
+
+
+def ip_int(ip):
+    a, b, c, d = (int(x) for x in ip.split('.'))
+    return (a << 24) | (b << 16) | (c << 8) | d
+
+
+def negara_ip(ips):
+    """IPv4 → kode negara, satu kali sapu CSV dbip (urut naik) tanpa memuat seluruhnya. IPv6/tak dikenal tidak diisi."""
+    target = sorted((ip_int(i), i) for i in ips if re.match(r'^\d{1,3}(?:\.\d{1,3}){3}$', i))
+    hasil, j = {}, 0
+    if not target or not os.path.exists(GEO_CSV):
+        return hasil
+    with open(GEO_CSV) as f:
+        for l in f:
+            a, b, c = l.split(',', 3)[:3]
+            if ':' in a:
+                continue
+            s, e = ip_int(a), ip_int(b)
+            while j < len(target) and target[j][0] < s:
+                j += 1
+            while j < len(target) and target[j][0] <= e:
+                hasil[target[j][1]] = c.strip()
+                j += 1
+            if j >= len(target):
+                break
+    return hasil
+
+
+def sandi_diganti(akun):
+    """Waktu terakhir sandi akun diganti menurut log DirectAdmin (epoch) atau None."""
+    _, t = jalan(['grep', '-aF', 'Email %s password changed' % akun, '/var/log/directadmin/system.log'], 20)
+    m = re.findall(r'^(\d{4}):(\d\d):(\d\d)-(\d\d:\d\d:\d\d)', t, re.M)
+    return time.mktime(time.strptime('%s-%s-%s %s' % m[-1], '%Y-%m-%d %H:%M:%S')) if m else None
+
+
+def akun_bobol(p):
+    """Akun yang login SMTP SUKSES dengan pola pelaku dalam `jam` terakhir. Hanya baca.
+    bahaya : ≥3 negara, atau kiriman uji pengecek sandi dari IP luar negeri.
+    waspada: ≥2 negara luar negeri, atau ≥20 pesan dari satu IP luar negeri dalam satu jam.
+    Klien luar negeri asli biasanya 1 negara (+ID) → tidak tertandai. Login webmail/lokal/server sendiri & relay Gmail/Outlook dilewati."""
+    jam = max(1, min(48, int(p.get('jam') or 24)))
+    kini = time.time()
+    log = '/var/log/exim/mainlog' if os.path.exists('/var/log/exim/mainlog') else '/var/log/exim_mainlog'
+    _, t = jalan(['hostname', '-I'], 10)
+    lokal = set(t.split()) | {'127.0.0.1', '::1'}
+    per = {}
+    for b in baca_mundur(log, kini - jam * 3600, w_iso, SPAM_MAKS):
+        if ' A=' not in b:
+            continue
+        m = AKUN_RE.search(b)
+        if not m:
+            continue
+        host, ip, akun = m.group(1) or '', m.group(2), m.group(3).lower()
+        if ip in lokal or host.lower().rstrip('.').endswith(RELAY_RESMI):
+            continue
+        x = per.setdefault(akun, {'ip': {}, 'jam_ip': {}, 'uji': [], 'terakhir': 0, 'subjek': {}})
+        w = w_iso(b)
+        tambah(x['ip'], ip)
+        tambah(x['jam_ip'], (ip, int(w // 3600)))
+        x['terakhir'] = max(x['terakhir'], w)
+        s = re.search(r' T="((?:[^"\\]|\\.)*)"', b)
+        s = s.group(1) if s else ''
+        tambah(x['subjek'], s[:60])
+        if UJI_RE.match(s.strip()):
+            x['uji'].append((ip, s[:60]))
+    geo = negara_ip({i for x in per.values() for i in x['ip']})
+    hasil = []
+    for akun, x in per.items():
+        neg = {}
+        for ip, n in x['ip'].items():
+            if geo.get(ip, 'ZZ') != 'ZZ':
+                tambah(neg, geo[ip], n)
+        luar = [k for k in neg if k != 'ID']
+        uji_luar = [s for ip, s in x['uji'] if geo.get(ip, 'ZZ') not in ('ID', 'ZZ')]
+        semburan = max([n for (ip, _), n in x['jam_ip'].items() if geo.get(ip, 'ZZ') not in ('ID', 'ZZ')] or [0])
+        alasan = []
+        if len(neg) >= 3:
+            alasan.append('%d negara' % len(neg))
+        if uji_luar:
+            alasan.append('kiriman uji "%s"' % uji_luar[0])
+        status = 'bahaya' if alasan else None
+        if not status:
+            if len(luar) >= 2:
+                alasan.append('%d negara luar' % len(luar))
+            if semburan >= 20:
+                alasan.append('%d pesan/jam dari 1 IP luar' % semburan)
+            status = 'waspada' if alasan else None
+        if not status:
+            continue
+        ganti = sandi_diganti(akun)
+        hasil.append({'akun': akun, 'status': status, 'alasan': ', '.join(alasan), 'pesan': sum(x['ip'].values()),
+                      'ip': len(x['ip']), 'negara': teratas(neg, 6), 'terakhir': int(x['terakhir']),
+                      'subjek': teratas(x['subjek'], 3), 'sandi_diganti': int(ganti) if ganti else None,
+                      'ditangani': bool(ganti and ganti > x['terakhir'])})
+    hasil.sort(key=lambda r: (r['ditangani'], r['status'] != 'bahaya', -r['pesan']))
+    return {'ok': True, 'jam': jam, 'akun': hasil[:20]}
+
+
 # ---------- tindakan ----------
 def id_sah(i):
     return re.match(r'^[0-9A-Za-z]{6}-[0-9A-Za-z]{6,11}-[0-9A-Za-z]{2,4}$', i or '') is not None
@@ -387,7 +605,8 @@ def jalankan_antrean(_):
 
 
 AKSI = {'periksa': periksa, 'hapus_frozen': hapus_frozen, 'tahan_pengirim': tahan_pengirim,
-        'lepas_pengirim': lambda p: tahan_pengirim(p, '-Mt'), 'jalankan_antrean': jalankan_antrean}
+        'lepas_pengirim': lambda p: tahan_pengirim(p, '-Mt'), 'jalankan_antrean': jalankan_antrean, 'spam': spam,
+        'akun_bobol': akun_bobol}
 
 
 def jalankan(kode):

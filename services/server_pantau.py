@@ -160,6 +160,14 @@ def evaluasi(d, a):
         if p['n'] >= a['ssh_gagal_ip'] and boleh_blokir(p['k']):
             u('retas', 'blokir_ip', p['k'], f"IP diblokir 1 jam ({p['n']} login SSH gagal / 5 mnt)", 'Tebak sandi SSH',
               {'jalur': ['retas', 'ssh', 'ip'], 'k': p['k'], 'satuan': 'login SSH gagal'}, 'bahaya')
+    for x in r.get('akun_bobol') or []:
+        if x.get('ditangani'):
+            continue
+        sinyal.append({'kat': 'retas', 'tingkat': x['status'], 'judul': f"Akun email {x['akun']} diduga dibobol: {x['alasan']} (ganti sandinya)",
+                       'nilai': x['pesan'], 'ambang': 'login sukses 24 jam'})
+        if x['status'] == 'bahaya' and not any(u_['id'] == f"tahan_pengirim:{x['akun']}" for u_ in usulan):
+            u('retas', 'tahan_pengirim', x['akun'], 'Pesan akun ini di antrean dibekukan (bisa dilepas). Login pelaku TIDAK terhenti: sandi akun wajib diganti',
+              f"Login SMTP sukses dari {x['ip']} IP: {x['alasan']}", {'jalur': ['email', 'antrean', 'pengirim'], 'k': x['akun'], 'satuan': 'pesan antrean'}, 'bahaya')
     k = d.get('ddos') or {}
     s('ddos', k.get('syn_recv'), a['syn_recv'], f"{k.get('syn_recv')} koneksi SYN_RECV (setengah terbuka)")
     if k.get('conntrack') and k.get('conntrack_maks'):
@@ -208,8 +216,24 @@ def _titik_dari(d):
             (si.get('load') or [None])[0]]
 
 
+AKUN_TTL = 300
+_akun_cache = {}  # host → (t, daftar akun bobol 24 jam); aksi agen membaca mainlog 24 jam, jadi tidak tiap 30 dtk
+
+
+def _akun_bobol(srv, key):
+    lama = _akun_cache.get(srv['host'])
+    if lama and time.time() - lama[0] < AKUN_TTL:
+        return lama[1]
+    r = _agen(srv, key, {'aksi': 'akun_bobol', 'jam': 24}, 120)
+    akun = r.get('akun') if r.get('ok') else (lama[1] if lama else [])
+    _akun_cache[srv['host']] = (time.time(), akun or [])
+    return akun or []
+
+
 def periksa_server(srv, key):
     d = _agen(srv, key, {'aksi': 'periksa', 'jendela': JENDELA})
+    if d.get('ok'):
+        d.setdefault('retas', {})['akun_bobol'] = _akun_bobol(srv, key)
     kini = int(time.time())
     if not d.get('ok'):
         with _kunci:
@@ -337,15 +361,41 @@ def aksi(payload):
     return ({'ok': ok, 'id': tid, 'hasil': hasil}, 200) if ok else ({'error': hasil.get('error') or 'gagal', 'hasil': hasil}, 500)
 
 
-def lepas_pengirim(payload):
-    """Balikkan tahan_pengirim (exim -Mt) dari riwayat tindakan."""
+def ubah_pengirim(payload, aksi='lepas_pengirim'):
+    """Bekukan (tahan_pengirim, exim -Mf) atau lepas (lepas_pengirim, exim -Mt) antrean satu pengirim; bisa dibalik."""
     oleh = str(payload.get('oleh') or '').strip()[:40]
     srv = next((s for s in _daftar_server() if s['host'] == payload.get('server')), None)
     if not oleh or not srv:
         return {'error': 'invalid_oleh' if not oleh else 'server_tidak_dikenal'}, 400
     key = _ssh_key_file()
-    hasil = _agen(srv, key, {'aksi': 'lepas_pengirim', 'pengirim': str(payload.get('pengirim') or '')}, 120)
+    hasil = _agen(srv, key, {'aksi': aksi, 'pengirim': str(payload.get('pengirim') or '')}, 120)
     _catat({'id': uuid.uuid4().hex[:12], 't': int(time.time()), 'oleh': oleh, 'server': srv['name'], 'host': srv['host'], 'kat': 'email',
-            'aksi': 'lepas_pengirim', 'target': payload.get('pengirim'), 'ok': bool(hasil.get('ok')), 'jumlah': hasil.get('jumlah'),
+            'aksi': aksi, 'target': payload.get('pengirim'), 'ok': bool(hasil.get('ok')), 'jumlah': hasil.get('jumlah'),
             'error': hasil.get('error')})
+    _spam_cache.pop(srv['host'], None)
     return ({'ok': True, 'hasil': hasil}, 200) if hasil.get('ok') else ({'error': hasil.get('error') or 'gagal'}, 500)
+
+
+def lepas_pengirim(payload):
+    return ubah_pengirim(payload, 'lepas_pengirim')
+
+
+SPAM_TTL = 300
+_spam_cache = {}  # host → (t, hasil agen aksi spam 24 jam)
+
+
+def spam(host, segar=False):
+    """Rekap email spam 24 jam satu server (halaman /server/spam), cache SPAM_TTL detik."""
+    srv = next((s for s in _daftar_server() if s['host'] == host), None)
+    if not srv:
+        return {'ok': False, 'error': 'server_tidak_dikenal'}
+    lama = _spam_cache.get(host)
+    if lama and not segar and time.time() - lama[0] < SPAM_TTL:
+        return lama[1]
+    key = _ssh_key_file()
+    if not key:
+        return {'ok': False, 'error': 'kunci_ssh_installer_tidak_ada'}
+    d = _agen(srv, key, {'aksi': 'spam', 'jam': 24}, 120)
+    if d.get('ok'):
+        _spam_cache[host] = (time.time(), d)
+    return d

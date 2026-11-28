@@ -42,10 +42,13 @@ const lapor = (teks, galat = false) => Object.assign(pesan, { teks, galat })
 const angka = (n) => (n == null ? '—' : Number(n).toLocaleString('id-ID'))
 
 const jumlah = (f) => servers.value.reduce((a, s) => a + (s.ok ? (f(s.data) || 0) : 0), 0)
+// Akun email yang login SMTP sukses dengan pola pelaku (24 jam) dan sandinya belum diganti sesudahnya
+const bobol = (x) => (x?.retas?.akun_bobol || []).filter((a) => !a.ditangani)
+const jamMenit = (t) => (t ? new Date(t * 1000).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 const ubin = computed(() => ({
   email: { utama: jumlah((x) => x.email?.antrean?.total), sat: 'pesan di antrean', ket: `${angka(jumlah((x) => x.email?.antrean?.frozen))} frozen · ${angka(jumlah((x) => x.email?.log?.terkirim))} terkirim / 5 mnt` },
   spam: { utama: jumlah((x) => (x.email?.log?.spam_ditolak || 0) + (x.email?.log?.rbl_ditolak || 0)), sat: 'spam/RBL ditolak / 5 mnt', ket: `${angka(jumlah((x) => x.email?.log?.dilarang_kirim))} kiriman akun ditahan` },
-  retas: { utama: jumlah((x) => x.retas?.lfd?.blokir), sat: 'IP diblokir LFD / 5 mnt', ket: `${angka(jumlah((x) => x.retas?.waf?.tolak))} ditolak WAF · ${angka(jumlah((x) => x.email?.log?.auth_gagal))} login email gagal` },
+  retas: { utama: jumlah((x) => x.retas?.lfd?.blokir), sat: 'IP diblokir LFD / 5 mnt', ket: `${angka(jumlah((x) => bobol(x).length))} akun email dibobol · ${angka(jumlah((x) => x.retas?.waf?.tolak))} ditolak WAF · ${angka(jumlah((x) => x.email?.log?.auth_gagal))} login email gagal` },
   ddos: { utama: jumlah((x) => x.ddos?.syn_recv), sat: 'koneksi SYN_RECV', ket: `${angka(jumlah((x) => x.ddos?.web))} koneksi web aktif` },
   sistem: { utama: servers.value.filter((s) => s.ok && s.status?.sistem !== 'normal').length, sat: 'server perlu perhatian', ket: `${servers.value.filter((s) => !s.ok).length} server tak terjangkau` },
 }))
@@ -185,7 +188,7 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
                 <template v-if="s.ok">
                   <td><span class="titik" :class="WARNA[s.status.email]"></span><template v-if="s.data.email?.antrean?.ada">{{ angka(s.data.email.antrean.total) }} pesan</template><span v-else class="redup">tanpa email</span><span class="kecil">{{ s.data.email?.antrean?.ada ? `${angka(s.data.email.antrean.frozen)} frozen` : '' }}</span></td>
                   <td><span class="titik" :class="WARNA[s.status.spam]"></span>{{ angka((s.data.email?.log?.spam_ditolak || 0) + (s.data.email?.log?.rbl_ditolak || 0)) }} ditolak<span class="kecil">{{ angka(s.data.email?.log?.dilarang_kirim || 0) }} kiriman ditahan</span></td>
-                  <td><span class="titik" :class="WARNA[s.status.retas]"></span>{{ angka(s.data.retas.lfd.blokir) }} diblokir<span class="kecil">{{ angka(s.data.retas.waf.tolak) }} WAF{{ s.data.email?.log ? ` · ${angka(s.data.email.log.auth_gagal)} login gagal` : '' }}</span></td>
+                  <td><span class="titik" :class="WARNA[s.status.retas]"></span>{{ angka(s.data.retas.lfd.blokir) }} diblokir<span class="kecil">{{ angka(s.data.retas.waf.tolak) }} WAF{{ s.data.email?.log ? ` · ${angka(s.data.email.log.auth_gagal)} login gagal` : '' }}{{ bobol(s.data).length ? ` · ${bobol(s.data).length} akun email dibobol` : '' }}</span></td>
                   <td><span class="titik" :class="WARNA[s.status.ddos]"></span>{{ angka(s.data.ddos.syn_recv) }} SYN<span class="kecil">{{ angka(s.data.ddos.web) }} koneksi web{{ s.lonjakan?.length ? ` · ${s.lonjakan.length} lonjakan` : '' }}</span></td>
                   <td><span class="titik" :class="WARNA[s.status.sistem]"></span>load {{ nilaiRapi(s.data.sistem.load?.[0]) }} / {{ s.data.sistem.cpu }} CPU<span class="kecil">RAM {{ nilaiRapi(s.data.sistem.ram_persen) }}% · disk {{ nilaiRapi(Math.max(0, ...Object.values(s.data.sistem.disk || {}))) }}%</span></td>
                 </template>
@@ -232,6 +235,15 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
             <ul class="top"><li v-for="p in srv.data.retas.waf.aturan" :key="p.k"><code>{{ p.k }}</code> <b>{{ p.n }}</b></li><li v-if="!srv.data.retas.waf.aturan.length" class="redup">—</li></ul>
             <h4>IP login email gagal</h4>
             <ul class="top"><li v-for="p in srv.data.email?.auth_ip || []" :key="p.k"><code>{{ p.k }}</code> <b>{{ p.n }}</b></li><li v-if="!srv.data.email?.auth_ip?.length" class="redup">—</li></ul>
+            <h4>Akun email dibobol · 24 jam</h4>
+            <ul class="top bobol">
+              <li v-for="a in srv.data.retas.akun_bobol || []" :key="a.akun">
+                <span class="titik" :class="a.ditangani ? 'hijau' : WARNA[a.status]"></span><code class="putus">{{ a.akun }}</code>
+                <span class="kecil">{{ a.alasan }} · {{ angka(a.pesan) }} login dari {{ angka(a.ip) }} IP ({{ a.negara.map((n) => n.k).join(', ') }}) · terakhir {{ jamMenit(a.terakhir) }}</span>
+                <span class="kecil" :class="a.ditangani ? '' : 'merah-teks'">{{ a.ditangani ? `Sandi diganti ${jamMenit(a.sandi_diganti)}` : 'Sandi belum diganti sesudah login terakhir' }}</span>
+              </li>
+              <li v-if="!srv.data.retas.akun_bobol?.length" class="redup">— (diperbarui tiap 5 menit)</li>
+            </ul>
           </div>
           <div>
             <h3>DDoS & koneksi</h3>
@@ -348,6 +360,10 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
 .top { list-style: none; margin: 0; padding: 0; font-size: 12.5px; display: grid; gap: 3px; }
 .top li { display: flex; justify-content: space-between; gap: 8px; }
 .putus { overflow-wrap: anywhere; }
+.top.bobol { gap: 8px; }
+.top.bobol li { display: block; }
+.top.bobol .kecil { display: block; padding-left: 14px; color: var(--teks-3); font-size: 12px; }
+.top.bobol .merah-teks { color: var(--bahaya); }
 .sinyal-judul { overflow-wrap: break-word; word-break: normal; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>
