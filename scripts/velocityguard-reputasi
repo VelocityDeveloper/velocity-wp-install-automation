@@ -183,8 +183,66 @@ if baru != lama:
     os.chmod(BERKAS + '.baru', 0o644)
     os.rename(BERKAS + '.baru', BERKAS)
 out = {'waf': 'ok', 'isi': len(isi), 'berubah': baru != lama}
+# Geo nginx dari ipset PENUH (7 hari): satu salinan di level http, bukan per vhost seperti ModSec 7700002 di atas.
+# Aktif hanya bila rep-ip.conf dipasang di server (sanke 29 Nov 2026); ditolak 444 di tolak-444.conf.
+GEO = DIR + '/rep-ip.geo' if P.get('uji') else '/etc/nginx/velocity/rep-ip.geo'
+geo_lama = baca(GEO)
+if os.path.isfile(os.path.join(os.path.dirname(GEO), 'rep-ip.conf')):
+    try:
+        import bisect
+        if 'ipset' in P:
+            simpan = P['ipset']
+        else:
+            simpan = subprocess.run(['ipset', 'save', 'velocityguard_rep'], stdout=subprocess.PIPE,
+                                    stderr=subprocess.DEVNULL, check=True).stdout.decode()
+        def rentang(n):
+            return (int(n.network_address), int(n.broadcast_address))
+        def gabung(daftar):  # urutkan + satukan rentang yang bertumpuk/bersebelahan
+            hasil = []
+            for a, b in sorted(daftar):
+                if hasil and a <= hasil[-1][1] + 1:
+                    hasil[-1][1] = max(hasil[-1][1], b)
+                else:
+                    hasil.append([a, b])
+            return hasil
+        jangan = [rentang(k) for k in kec]
+        for p in P.get('geo_putih', [DIR + '/ip-putih.txt', DIR + '/ip-mesin-pencari.txt', DIR + '/ip-ai-pencarian.txt']):
+            for b in baca(p).splitlines():
+                x = b.split('#')[0].split()
+                try:
+                    n = ipaddress.ip_network(x[0], strict=False) if x else None
+                except ValueError:
+                    continue
+                if n and n.version == 4:
+                    jangan.append(rentang(n))
+        jangan = gabung(jangan)
+        awal = [a for a, _ in jangan]
+        def terlarang(a, b):
+            i = bisect.bisect_right(awal, b) - 1
+            return i >= 0 and jangan[i][1] >= a
+        rg = [rentang(n) for n in isi]
+        for b in simpan.splitlines():
+            x = b.split()
+            if len(x) >= 3 and x[0] == 'add':
+                try:
+                    a = int(ipaddress.IPv4Address(x[2]))
+                except ValueError:
+                    continue
+                rg.append((a, a))
+        satu = gabung([r for r in rg if not terlarang(*r)])  # nginx geo ranges: rentang tak boleh tumpang tindih
+        A = ipaddress.IPv4Address
+        geo_baru = ('# Diisi velocityguard-reputasi dari ipset velocityguard_rep + ip-reputasi.txt — jangan disunting\n'
+                    + ''.join(f'{A(a)}-{A(b)} 1;\n' for a, b in satu))
+        if geo_baru != geo_lama:
+            with open(GEO + '.baru', 'w') as f:
+                f.write(geo_baru)
+            os.chmod(GEO + '.baru', 0o644)
+            os.rename(GEO + '.baru', GEO)
+        out['geo'] = len(satu)
+    except Exception as e:  # noqa: BLE001 — geo gagal tidak boleh menghentikan daftar WAF
+        out['geo'] = 'gagal: ' + str(e)[:120]
 aktif = 'id:7700002' in baca(DIR + '/velocity-waf.conf')
-tertunda = mtime(BERKAS) > mtime(CAP)
+tertunda = mtime(BERKAS) > mtime(CAP) or mtime(GEO) > mtime(CAP)
 if P.get('uji') or not aktif or not tertunda:
     out['muat'] = 'aturan_belum_terpasang' if not aktif else 'tidak_perlu'
 elif not P.get('paksa') and time.time() - mtime(CAP) < P['jeda']:
@@ -198,9 +256,16 @@ else:
         open(CAP, 'w').close()
         out['muat'] = 'dimuat'
     else:
+        pulih = False
         if baru != lama and lama:  # kembalikan isi yang masih dimuat web server
             with open(BERKAS, 'w') as f:
                 f.write(lama)
+            pulih = True
+        if geo_lama and baca(GEO) != geo_lama:
+            with open(GEO, 'w') as f:
+                f.write(geo_lama)
+            pulih = True
+        if pulih:
             open(CAP, 'w').close()
         out['muat'] = 'gagal: ' + r.stdout.decode('utf-8', 'replace').strip()[-200:]
 print(json.dumps(out))
@@ -280,10 +345,17 @@ def uji_diri():
         Path(d, 'csf.allow').write_text('36.65.15.133 # kantor\ntcp|in|d=22|s=9.9.9.9\n0.0.0.0/0\n')
         P = {'ip': ['1.2.3.4', '202.59.194.129', 'zzz'], 'kecuali': [str(n) for n in kec], 'jeda': 1, 'uji': d,
              'csf': f'{d}/csf.deny', 'putih': [f'{d}/csf.allow', f'{d}/tidak-ada']}
+        Path(d, 'rep-ip.conf').write_text('')  # penanda geo nginx aktif
+        Path(d, 'ip-mesin-pencari.txt').write_text('# x\n52.167.144.0/24 1;\n')
+        P['ipset'] = ('create velocityguard_rep hash:ip\n' + ''.join(f'add velocityguard_rep {x} timeout 9\n' for x in
+                      ['8.8.8.9', '8.8.8.8', '6.6.0.5', '52.167.144.173', '172.69.1.1', '36.65.15.133', '9.9.9.20']))
         r = subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
         assert json.loads(r.stdout)['berubah'], r.stdout + r.stderr
         isi = Path(d, 'ip-reputasi.txt').read_text().split('\n')[1:-1]
         assert isi == ['1.2.3.4', '5.5.5.5', '6.6.0.0/24'], isi  # /8, IPv6, CF, ip-putih, csf.allow, sintaks lain dibuang
+        geo = Path(d, 'rep-ip.geo').read_text().split('\n')[1:-1]  # bingbot, CF, csf.allow dibuang; rentang digabung
+        assert geo == ['1.2.3.4-1.2.3.4 1;', '5.5.5.5-5.5.5.5 1;', '6.6.0.0-6.6.0.255 1;', '8.8.8.8-8.8.8.9 1;',
+                       '9.9.9.20-9.9.9.20 1;'], geo
         P.update(ip=[], csf='/tidak-ada')
         subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
         assert Path(d, 'ip-reputasi.txt').read_text().endswith('\n192.0.2.1\n')  # tidak pernah kosong
@@ -353,7 +425,8 @@ def main():
             continue  # SSH sudah gagal di atas
         try:
             w = tulis_waf(srv, terpilih, kec)
-            ringkas['waf'][srv['name']] = f"isi={w['isi']} {w['muat']}" if w.get('waf') == 'ok' else w.get('waf')
+            ringkas['waf'][srv['name']] = (f"isi={w['isi']} {w['muat']}" + (f" geo={w['geo']}" if 'geo' in w else '')
+                                            if w.get('waf') == 'ok' else w.get('waf'))
         except Exception as e:  # noqa: BLE001
             ringkas['waf'][srv['name']] = f'gagal: {e}'[:200]
     print('waf', ringkas['waf'])
