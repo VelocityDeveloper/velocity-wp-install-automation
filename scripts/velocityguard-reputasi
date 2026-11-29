@@ -6,6 +6,9 @@
   velocityguard-reputasi --status   hitungan ipset & paket yang ditolak di tiap server
   velocityguard-reputasi --copot    lepas aturan iptables, ipset, dan blok csfpre.sh di semua server
   velocityguard-reputasi --uji-diri cek logika pilih/pengecualian
+  velocityguard-reputasi --waf [server…] [--paksa] [--uji-ip IP]
+                                    hanya tulis ip-reputasi.txt Velocity WAF (aturan 7700002) dari hasil terakhir + csf.deny;
+                                    --paksa = muat ulang web server sekarang, --uji-ip = tambah satu IP uji (sampai putaran timer berikut)
 
 Sumber: hit Velocity WAF ber-tag "eksploit" yang DITOLAK (Access denied; deteksi yang hanya dicatat seperti SQLi
 tidak dihitung) 24 jam terakhir di error.log LiteSpeed
@@ -13,6 +16,9 @@ setiap server. IP dipilih bila >= MIN_HIT hit, atau menyasar >= 2 domain, atau t
 Cloudflare, mesin pencari, Automattic, server sendiri, dan jaringan lokal tidak pernah dimasukkan.
 Di server: ipset hash:ip `velocityguard_rep` (timeout 7 hari, diperbarui tiap kali IP terlihat lagi) + satu aturan
 iptables DROP di awal INPUT; /usr/local/csf/bin/csfpre.sh membuat ulang keduanya (isi dari /var/lib/velocityguard_rep.ipset) setiap `csf -r`. Hanya IPv4.
+Situs di belakang Cloudflare/proxy tidak tertahan iptables (yang tersambung IP edge) → sesudah kirim, IP terpilih 24 jam
++ csf.deny server itu ditulis ke /etc/velocity-waf/ip-reputasi.txt (aturan WAF 7700002 mencocokkan IP asli) dan web server
+dimuat ulang maks. 1× per MUAT_JEDA, hanya bila isinya berubah. Sengaja bukan isi ipset penuh (Sanke ±118rb IP 7 hari).
 Server: setelan.json VelocityGuard `reputasi_server` (bawaan = `celah_server`).
 """
 import ipaddress
@@ -34,6 +40,7 @@ MIN_HIT = 3
 BATAS_DAFTAR = 50000  # lebih dari ini = ada yang salah, jangan kirim
 SET = 'velocityguard_rep'
 TTL = 7 * 86400
+MUAT_JEDA = 3600  # muat ulang web server untuk ip-reputasi.txt paling sering 1× per jam
 PENGECUALIAN = [
     # Cloudflare (situs di belakang CF bisa tercatat dengan IP edge CF)
     '173.245.48.0/20', '103.21.244.0/22', '103.22.200.0/22', '103.31.4.0/22', '141.101.64.0/18', '108.162.192.0/18',
@@ -123,6 +130,87 @@ f=/usr/local/csf/bin/csfpre.sh
 [ -f $f ] && sed -i '/VELOCITYGUARD-REPUTASI MULAI/,/VELOCITYGUARD-REPUTASI SELESAI/d' $f
 echo selesai'''
 
+# Tulis ip-reputasi.txt Velocity WAF di server + muat ulang bila perlu. P (disisipkan pemanggil): ip = IP terpilih,
+# kecuali = CIDR yang tak boleh masuk, jeda, paksa; uji = jalur sementara tanpa muat ulang (--uji-diri).
+WAF_TULIS = r"""
+import ipaddress, json, os, subprocess, time
+DIR = P.get('uji') or '/etc/velocity-waf'
+BERKAS, CAP = DIR + '/ip-reputasi.txt', DIR + '/.reputasi-dimuat'  # mtime CAP = muat ulang terakhir
+CSF = P.get('csf', '/etc/csf/csf.deny')
+def baca(p):
+    try:
+        return open(p, errors='replace').read()
+    except OSError:
+        return ''
+def mtime(p):
+    return os.path.getmtime(p) if os.path.exists(p) else 0
+if not os.path.isdir(DIR):
+    print(json.dumps({'waf': 'tidak_ada'})); raise SystemExit
+kec = [ipaddress.ip_network(x) for x in P['kecuali']]
+if not P.get('uji'):
+    kec += [ipaddress.ip_network(x) for x in subprocess.run(['hostname', '-I'], stdout=subprocess.PIPE).stdout.decode().split() if ':' not in x]
+# IP yang diloloskan csf (allow/ignore + DDNS chain_ALLOWDYN, mis. ip-kantor) jangan diblok WAF walau ada di csf.deny (BFM)
+putih = [b.split('#')[0].split()[0] for p in P.get('putih', ['/etc/csf/csf.allow', '/etc/csf/csf.ignore'])
+         for b in baca(p).splitlines() if b.split('#')[0].strip()]
+if not P.get('uji'):
+    try:
+        putih += [b.split()[0] for b in subprocess.run(['ipset', 'list', 'chain_ALLOWDYN'], stdout=subprocess.PIPE,
+                  stderr=subprocess.DEVNULL).stdout.decode().splitlines() if b[:1].isdigit()]
+    except OSError:
+        pass
+for x in putih:
+    try:
+        n = ipaddress.ip_network(x, strict=False)
+    except ValueError:
+        continue
+    if n.version == 4 and n.prefixlen >= 8:  # allow 0.0.0.0/0 dsb. jangan mengosongkan daftar
+        kec.append(n)
+isi = set()
+# csf.deny: "IP[/n] # alasan"; baris Include / sintaks lanjutan (tcp|in|...) gugur di validasi
+for x in list(P['ip']) + [b.split('#')[0].split()[0] for b in baca(CSF).splitlines() if b.split('#')[0].strip()]:
+    try:
+        n = ipaddress.ip_network(x, strict=False)
+    except ValueError:
+        continue
+    if n.version == 4 and n.prefixlen >= 16 and not any(n.overlaps(k) for k in kec):
+        isi.add(n)
+baris = [str(n.network_address) if n.prefixlen == 32 else str(n) for n in sorted(isi)] or ['192.0.2.1']  # jangan kosong
+baru = '# Diisi velocityguard-reputasi (dashboard Velocity) — jangan disunting\n' + '\n'.join(baris) + '\n'
+lama = baca(BERKAS)
+if baru != lama:
+    with open(BERKAS + '.baru', 'w') as f:
+        f.write(baru)
+    os.chmod(BERKAS + '.baru', 0o644)
+    os.rename(BERKAS + '.baru', BERKAS)
+out = {'waf': 'ok', 'isi': len(isi), 'berubah': baru != lama}
+aktif = 'id:7700002' in baca(DIR + '/velocity-waf.conf')
+tertunda = mtime(BERKAS) > mtime(CAP)
+if P.get('uji') or not aktif or not tertunda:
+    out['muat'] = 'aturan_belum_terpasang' if not aktif else 'tidak_perlu'
+elif not P.get('paksa') and time.time() - mtime(CAP) < P['jeda']:
+    out['muat'] = 'tunggu_jeda'
+else:
+    if os.path.isfile('/usr/local/lsws/bin/lswsctrl'):
+        r = subprocess.run(['/usr/local/lsws/bin/lswsctrl', 'restart'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    else:  # ulimit: nginx -t membuka semua log vhost (Sanke ±15rb)
+        r = subprocess.run('ulimit -n 65535; nginx -t && systemctl reload nginx', shell=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    if r.returncode == 0:
+        open(CAP, 'w').close()
+        out['muat'] = 'dimuat'
+    else:
+        if baru != lama and lama:  # kembalikan isi yang masih dimuat web server
+            with open(BERKAS, 'w') as f:
+                f.write(lama)
+            open(CAP, 'w').close()
+        out['muat'] = 'gagal: ' + r.stdout.decode('utf-8', 'replace').strip()[-200:]
+print(json.dumps(out))
+"""
+
+
+def tulis_waf(srv, ip, kec, paksa=False):
+    P = {'ip': sorted(ip), 'kecuali': [str(n) for n in kec if n.version == 4], 'jeda': MUAT_JEDA, 'paksa': paksa}
+    return json.loads(ssh(srv, 'nice -n 10 python3 -', f'P = {P!r}\n{WAF_TULIS}').strip().splitlines()[-1])
+
 
 def _rentang(daftar):
     return [ipaddress.ip_network(x, strict=False) for x in daftar]
@@ -184,6 +272,21 @@ def uji_diri():
     assert set(h) == {'1.2.3.4', '5.6.7.8', '9.9.9.9'}, h
     assert h['5.6.7.8']['server'] == 2 and h['1.2.3.4']['hit'] == 5
     assert '9.9.9.9' not in pilih(ps, kec + _rentang(['9.9.9.9']))  # IP milik server
+    import tempfile
+    with tempfile.TemporaryDirectory() as d:
+        Path(d, 'csf.deny').write_text('5.5.5.5 # lfd: x\n6.6.0.0/24\n7.0.0.0/8\ntcp|in|d=22|s=8.8.8.8\nInclude /x\n2001:db8::1\n172.70.1.1\n')
+        Path(d, 'velocity-waf.conf').write_text('id:7700002')
+        Path(d, 'csf.deny').write_text(Path(d, 'csf.deny').read_text() + '36.65.15.133 # BFM: dovecot1=12\n')
+        Path(d, 'csf.allow').write_text('36.65.15.133 # kantor\ntcp|in|d=22|s=9.9.9.9\n0.0.0.0/0\n')
+        P = {'ip': ['1.2.3.4', '202.59.194.129', 'zzz'], 'kecuali': [str(n) for n in kec], 'jeda': 1, 'uji': d,
+             'csf': f'{d}/csf.deny', 'putih': [f'{d}/csf.allow', f'{d}/tidak-ada']}
+        r = subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
+        assert json.loads(r.stdout)['berubah'], r.stdout + r.stderr
+        isi = Path(d, 'ip-reputasi.txt').read_text().split('\n')[1:-1]
+        assert isi == ['1.2.3.4', '5.5.5.5', '6.6.0.0/24'], isi  # /8, IPv6, CF, ip-putih, csf.allow, sintaks lain dibuang
+        P.update(ip=[], csf='/tidak-ada')
+        subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
+        assert Path(d, 'ip-reputasi.txt').read_text().endswith('\n192.0.2.1\n')  # tidak pernah kosong
     print('uji-diri OK')
 
 
@@ -194,6 +297,23 @@ def main():
     servers, semua = daftar_server()
     if not servers:
         raise SystemExit('tidak ada server di setelan reputasi_server/celah_server')
+    if arg == '--waf':
+        sisa = sys.argv[2:]
+        uji = sisa[sisa.index('--uji-ip') + 1] if '--uji-ip' in sisa else ''
+        if uji:
+            ipaddress.ip_address(uji)
+        hosts = [x for x in sisa if x not in ('--paksa', '--uji-ip', uji)]
+        ip = set(json.loads(HASIL.read_text()).get('ip', {})) | ({uji} if uji else set())
+        # IP uji boleh IP server lain (klien uji lewat Cloudflare): hanya pengecualian /32 yang dilepas, rentang tetap
+        kec = [n for n in pengecualian(semua) if not (uji and n.num_addresses == 1 and ipaddress.ip_address(uji) in n)]
+        for srv in servers:
+            if hosts and not {srv['host'], srv['name'].lower()} & {h.lower() for h in hosts}:
+                continue
+            try:
+                print(srv['name'], json.dumps(tulis_waf(srv, ip, kec, '--paksa' in sisa)))
+            except Exception as e:  # noqa: BLE001
+                print(srv['name'], f'gagal: {e}')
+        return 0
     if arg in ('--status', '--copot'):
         for srv in servers:
             print(srv['name'], ssh(srv, STATUS if arg == '--status' else COPOT).strip().replace('\n', ' '))
@@ -227,6 +347,16 @@ def main():
         except Exception as e:  # noqa: BLE001
             ringkas['server'][srv['name']] = f'gagal: {e}'
         print(srv['name'], ringkas['server'][srv['name']])
+    kec, ringkas['waf'] = pengecualian(semua, milik), {}
+    for srv in servers:
+        if str(ringkas['server'].get(srv['name'], '')).startswith('gagal'):
+            continue  # SSH sudah gagal di atas
+        try:
+            w = tulis_waf(srv, terpilih, kec)
+            ringkas['waf'][srv['name']] = f"isi={w['isi']} {w['muat']}" if w.get('waf') == 'ok' else w.get('waf')
+        except Exception as e:  # noqa: BLE001
+            ringkas['waf'][srv['name']] = f'gagal: {e}'[:200]
+    print('waf', ringkas['waf'])
     GUARD_DIR.mkdir(parents=True, exist_ok=True)
     HASIL.write_text(json.dumps(dict(ringkas, ip=terpilih), ensure_ascii=False))
     with RIWAYAT.open('a') as f:
