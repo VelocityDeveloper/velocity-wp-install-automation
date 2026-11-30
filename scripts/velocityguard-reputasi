@@ -53,6 +53,11 @@ PENGECUALIAN = [
     '224.0.0.0/3',
     # klien tepercaya (IP NAT ISP bersama; tamu lain bisa memicu WAF)
     '113.211.0.0/16',  # Maxis MY (NAT bersama), klien Mandiri Remittance 113.211.215.156 timeout 7 Nov 2026
+    # MyRepublic ID AS63859 (CGNAT bersama), klien siarpublik.com 9.154.48.9 timeout lewat WiFi 30 Nov 2026
+    '9.154.39.0/24', '9.154.40.0/21', '9.154.48.0/23', '9.154.50.0/24', '9.154.184.0/24', '9.154.191.0/24',
+    '9.154.192.0/21', '9.154.200.0/24', '9.154.220.0/22', '9.154.224.0/19',
+    # server milik sendiri di luar daftar server DA: asagi = ns2 + mesin uji WAF (masuk ipset 30 Nov 2026 karena uji bot)
+    '129.212.236.221',
 ]
 
 AMBIL = r'''
