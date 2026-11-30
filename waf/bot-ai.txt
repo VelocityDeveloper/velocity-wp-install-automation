@@ -102,3 +102,11 @@ collecteentreprisesbot
 librarianbot
 hiwolfsbot
 mixrankbot
+# 30 Nov 2026 (ukur 24 jam sanke+shiro, request PHP lolos): ProjectInsightBot ±230, CareersCrawler ±125 (41 situs),
+# PageCreatorCrawler ±80, UKBusinessResearchBot ±65, NMMapper-ReconBot ±60 (50 situs, alat recon), GermCrawler ±25.
+projectinsightbot
+careerscrawler
+pagecreatorcrawler
+ukbusinessresearchbot
+nmmapper-reconbot
+germcrawler
