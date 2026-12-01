@@ -26,6 +26,11 @@ const aktif = computed(() => pilihan.value || bisaDicek.value.find((f) => f.stat
 const f = computed(() => props.d.fitur.find((x) => x.id === aktif.value))
 const semuaCek = computed(() => f.value && draf[f.value.id]?.cek.every(Boolean))
 const status = ref({ kelas: '', teks: '' })
+// Centang/kosongkan semua kriteria sekaligus (hanya draf; tersimpan saat OK / Simpan centang)
+function centangSemua(nilai) {
+  const x = draf[f.value.id]
+  x.cek = x.cek.map(() => nilai)
+}
 async function putus(keputusan) {
   status.value = { kelas: '', teks: '' }
   const x = draf[f.value.id]
@@ -104,6 +109,12 @@ const AGEN = { terpenuhi: ['hijau', 'terpenuhi'], sebagian: ['kuning', 'sebagian
               <small v-if="k.agen" class="agen"><span class="lencana" :class="AGEN[k.agen.status]?.[0]">agen: {{ AGEN[k.agen.status]?.[1] || k.agen.status }}</span> {{ k.agen.bukti }}</small>
             </span>
           </label>
+          <div v-if="f.status !== 'revisi' && f.kriteria.length > 1" class="cek-semua">
+            <span class="redup kecil">{{ draf[f.id].cek.filter(Boolean).length }}/{{ f.kriteria.length }} tercentang</span>
+            <button type="button" class="tombol garis kecil" @click="centangSemua(!semuaCek)">
+              <Ikon nama="centang" :ukuran="14" /> {{ semuaCek ? 'Hapus semua centang' : 'Centang semua' }}
+            </button>
+          </div>
         </fieldset>
 
         <div v-if="f.revisi?.length" class="blok"><b>Riwayat revisi</b>
@@ -156,6 +167,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .blok.waspada { border-left: 3px solid var(--waspada); }
 .checklist { margin: 0; padding: 12px; border: 1px solid var(--garis); border-radius: 12px; display: grid; gap: 10px; }
 .checklist legend { padding: 0 6px; font-weight: 600; font-size: 13px; color: var(--teks-2); }
+.cek-semua { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; padding-top: 8px; border-top: 1px dashed var(--garis); }
+.cek-semua .tombol { padding: 5px 10px; font-size: 12.5px; }
 .kr { display: grid; grid-template-columns: 20px minmax(0, 1fr); gap: 10px; align-items: start; cursor: pointer; font-size: 14px; }
 .kr input { margin-top: 2px; }
 .kr.rev { padding: 6px 8px; margin: 0 -8px; border-radius: 8px; border-left: 3px solid var(--waspada); background: var(--kartu-2); }
