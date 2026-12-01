@@ -110,3 +110,12 @@ pagecreatorcrawler
 ukbusinessresearchbot
 nmmapper-reconbot
 germcrawler
+# 1 Des 2026 (ukur sanke+shiro 24 jam): scraper/riset tanpa manfaat bagi klien.
+woxabot
+flowrabbitdiscovery
+focusedcrawler/
+signallabcrawler
+chainofsalebot
+(compatible; ev-crawler/
+mtsscanner/
+bastionguard-domaincrawler
