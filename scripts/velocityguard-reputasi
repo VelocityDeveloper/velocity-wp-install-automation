@@ -40,6 +40,10 @@ MIN_HIT = 3
 BATAS_DAFTAR = 50000  # lebih dari ini = ada yang salah, jangan kirim
 SET = 'velocityguard_rep'
 TTL = 7 * 86400
+# 1 Des 2026: IP Indonesia (ip-id.txt) = banyak seluler/CGNAT bersama → ambang lebih tinggi + blokir 24 jam saja
+# (klien timeout: siarpublik MyRepublic 30 Nov, mtsn20jkt Fiber Networks 1 Des; pembaca hatipena ada di ipset).
+TTL_ID, MIN_HIT_ID, MIN_DOMAIN_ID = 86400, 10, 3
+IP_ID = GUARD_DIR / 'ip-id.txt'  # cache /etc/velocity-waf/ip-id.txt dari server
 MUAT_JEDA = 3600  # muat ulang web server untuk ip-reputasi.txt paling sering 1× per jam
 PENGECUALIAN = [
     # Cloudflare (situs di belakang CF bisa tercatat dengan IP edge CF)
@@ -56,6 +60,8 @@ PENGECUALIAN = [
     # MyRepublic ID AS63859 (CGNAT bersama), klien siarpublik.com 9.154.48.9 timeout lewat WiFi 30 Nov 2026
     '9.154.39.0/24', '9.154.40.0/21', '9.154.48.0/23', '9.154.50.0/24', '9.154.184.0/24', '9.154.191.0/24',
     '9.154.192.0/21', '9.154.200.0/24', '9.154.220.0/22', '9.154.224.0/19',
+    # Fiber Networks ID AS58369, klien mtsn20jkt.sch.id 103.166.211.213 timeout (hosting shiro) 1 Des 2026
+    '103.166.211.213',
     # server milik sendiri di luar daftar server DA: asagi = ns2 + mesin uji WAF (masuk ipset 30 Nov 2026 karena uji bot)
     '129.212.236.221',
 ]
@@ -211,7 +217,10 @@ if os.path.isfile(os.path.join(os.path.dirname(GEO), 'rep-ip.conf')):
                     hasil.append([a, b])
             return hasil
         jangan = [rentang(k) for k in kec]
-        for p in P.get('geo_putih', [DIR + '/ip-putih.txt', DIR + '/ip-mesin-pencari.txt', DIR + '/ip-ai-pencarian.txt']):
+        # 1 Des 2026: IP Indonesia (ip-id.txt) tidak masuk geo — IP seluler/CGNAT bersama: pembaca asli hatipena (Shiro)
+        # ikut 444 di semua situs ber-Cloudflare; serangan dari IP Indonesia tetap ditahan WAF/ModSec (±3,5% tolakan geo).
+        for p in P.get('geo_putih', [DIR + '/ip-putih.txt', DIR + '/ip-mesin-pencari.txt', DIR + '/ip-ai-pencarian.txt',
+                                     DIR + '/ip-id.txt']):
             for b in baca(p).splitlines():
                 x = b.split('#')[0].split()
                 try:
@@ -291,8 +300,47 @@ def pengecualian(servers, milik=()):
     return _rentang([x for x in PENGECUALIAN + putih + [s['host'] for s in servers] + list(milik) if x and ':' not in x])
 
 
-def pilih(per_server, kecuali):
-    """per_server: {host: {ip: [hit, [domain]]}} -> {ip: {hit, domain, server}} yang lolos ambang."""
+def rentang_id(teks):
+    """isi ip-id.txt -> (daftar rentang int terurut, awal) untuk cari cepat."""
+    r = []
+    for b in teks.splitlines():
+        x = b.split('#')[0].split()
+        try:
+            n = ipaddress.ip_network(x[0], strict=False) if x else None
+        except ValueError:
+            continue
+        if n and n.version == 4:
+            r.append((int(n.network_address), int(n.broadcast_address)))
+    r.sort()
+    return r, [a for a, _ in r]
+
+
+def di_id(idn, a):
+    import bisect
+    i = bisect.bisect_right(idn[1], int(a)) - 1
+    return i >= 0 and idn[0][i][1] >= int(a)
+
+
+def muat_ip_id(servers):
+    """ip-id.txt dari server pertama yang punya; gagal -> cache lokal; tak ada -> kosong (IP Indonesia diperlakukan biasa)."""
+    for srv in servers:
+        try:
+            t = ssh(srv, 'cat /etc/velocity-waf/ip-id.txt', batas=60)
+        except Exception:  # noqa: BLE001
+            continue
+        if t.count('\n') > 1000:
+            GUARD_DIR.mkdir(parents=True, exist_ok=True)
+            IP_ID.write_text(t)
+            return rentang_id(t)
+    if IP_ID.exists():
+        return rentang_id(IP_ID.read_text())
+    print('PERINGATAN: ip-id.txt tidak ada — IP Indonesia memakai ambang/TTL biasa', file=sys.stderr)
+    return [], []
+
+
+def pilih(per_server, kecuali, idn=([], [])):
+    """per_server: {host: {ip: [hit, [domain]]}} -> {ip: {hit, domain, server, id}} yang lolos ambang.
+    IP Indonesia (idn): >= MIN_HIT_ID hit atau >= MIN_DOMAIN_ID domain (aturan '>= 2 server' tidak berlaku)."""
     gab = {}
     for host, data in per_server.items():
         for ip, (hit, dom) in data.items():
@@ -308,7 +356,10 @@ def pilih(per_server, kecuali):
             continue
         if a.version != 4 or any(a in n for n in kecuali):
             continue
-        if g['hit'] >= MIN_HIT or len(g['domain']) >= 2 or len(g['server']) >= 2:
+        if di_id(idn, a):
+            if g['hit'] >= MIN_HIT_ID or len(g['domain']) >= MIN_DOMAIN_ID:
+                hasil[ip] = {'hit': g['hit'], 'domain': len(g['domain']), 'server': len(g['server']), 'id': True}
+        elif g['hit'] >= MIN_HIT or len(g['domain']) >= 2 or len(g['server']) >= 2:
             hasil[ip] = {'hit': g['hit'], 'domain': len(g['domain']), 'server': len(g['server'])}
     return hasil
 
@@ -342,6 +393,11 @@ def uji_diri():
     assert set(h) == {'1.2.3.4', '5.6.7.8', '9.9.9.9'}, h
     assert h['5.6.7.8']['server'] == 2 and h['1.2.3.4']['hit'] == 5
     assert '9.9.9.9' not in pilih(ps, kec + _rentang(['9.9.9.9']))  # IP milik server
+    idn = rentang_id('# x\n1.2.3.0/24\n5.6.7.0/24\n9.9.9.0/24\n')
+    ps_id = {'a': {'1.2.3.4': [9, ['x.com', 'y.com']], '5.6.7.8': [10, ['x.com']], '9.9.9.9': [1, ['a', 'b', 'c']],
+                   '8.8.8.8': [3, ['x.com']]}, 'b': {'1.2.3.4': [0, ['x.com']]}}
+    h = pilih(ps_id, kec, idn)  # IP Indonesia: 9 hit/2 domain/2 server tidak cukup; 10 hit atau 3 domain cukup
+    assert set(h) == {'5.6.7.8', '9.9.9.9', '8.8.8.8'} and h['5.6.7.8']['id'] and 'id' not in h['8.8.8.8'], h
     import tempfile
     with tempfile.TemporaryDirectory() as d:
         Path(d, 'csf.deny').write_text('5.5.5.5 # lfd: x\n6.6.0.0/24\n7.0.0.0/8\ntcp|in|d=22|s=8.8.8.8\nInclude /x\n2001:db8::1\n172.70.1.1\n')
@@ -352,6 +408,7 @@ def uji_diri():
              'csf': f'{d}/csf.deny', 'putih': [f'{d}/csf.allow', f'{d}/tidak-ada']}
         Path(d, 'rep-ip.conf').write_text('')  # penanda geo nginx aktif
         Path(d, 'ip-mesin-pencari.txt').write_text('# x\n52.167.144.0/24 1;\n')
+        Path(d, 'ip-id.txt').write_text('9.9.9.0/24\n')  # IP Indonesia → tidak masuk geo
         P['ipset'] = ('create velocityguard_rep hash:ip\n' + ''.join(f'add velocityguard_rep {x} timeout 9\n' for x in
                       ['8.8.8.9', '8.8.8.8', '6.6.0.5', '52.167.144.173', '172.69.1.1', '36.65.15.133', '9.9.9.20']))
         r = subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
@@ -359,8 +416,7 @@ def uji_diri():
         isi = Path(d, 'ip-reputasi.txt').read_text().split('\n')[1:-1]
         assert isi == ['1.2.3.4', '5.5.5.5', '6.6.0.0/24'], isi  # /8, IPv6, CF, ip-putih, csf.allow, sintaks lain dibuang
         geo = Path(d, 'rep-ip.geo').read_text().split('\n')[1:-1]  # bingbot, CF, csf.allow dibuang; rentang digabung
-        assert geo == ['1.2.3.4-1.2.3.4 1;', '5.5.5.5-5.5.5.5 1;', '6.6.0.0-6.6.0.255 1;', '8.8.8.8-8.8.8.9 1;',
-                       '9.9.9.20-9.9.9.20 1;'], geo
+        assert geo == ['1.2.3.4-1.2.3.4 1;', '5.5.5.5-5.5.5.5 1;', '6.6.0.0-6.6.0.255 1;', '8.8.8.8-8.8.8.9 1;'], geo  # 9.9.9.20 = ip-id
         P.update(ip=[], csf='/tidak-ada')
         subprocess.run([sys.executable, '-'], input=f'P = {P!r}\n{WAF_TULIS}', capture_output=True, text=True)
         assert Path(d, 'ip-reputasi.txt').read_text().endswith('\n192.0.2.1\n')  # tidak pernah kosong
@@ -405,7 +461,7 @@ def main():
             print(f"{srv['name']}: gagal ambil log ({e})", file=sys.stderr)
     if not per_server:
         raise SystemExit('semua server gagal dibaca — tidak ada yang dikirim')
-    terpilih = pilih(per_server, pengecualian(semua, milik))
+    terpilih = pilih(per_server, pengecualian(semua, milik), muat_ip_id(servers))
     ringkas = {'waktu': time.strftime('%Y-%m-%d %H:%M:%S'), 'jumlah': len(terpilih),
                'sumber': {h: len(d) for h, d in per_server.items()}, 'server': {}}
     print(f"IP eksploit 24 jam per server: {ringkas['sumber']} -> terpilih {len(terpilih)}")
@@ -417,7 +473,7 @@ def main():
         raise SystemExit(f'{len(terpilih)} IP > batas {BATAS_DAFTAR} — tidak dikirim, periksa sumber')
     # del dulu: IP milik server yang terlanjur masuk set (timeout 7 hari) langsung dilepas
     isi = ''.join(f'del {SET} {ip}\n' for ip in sorted(milik) if ':' not in ip)
-    isi += ''.join(f'add {SET} {ip} timeout {TTL}\n' for ip in sorted(terpilih))
+    isi += ''.join(f"add {SET} {ip} timeout {TTL_ID if g.get('id') else TTL}\n" for ip, g in sorted(terpilih.items()))
     for srv in servers:
         try:
             ringkas['server'][srv['name']] = ssh(srv, KIRIM, isi).strip().splitlines()[-1]
