@@ -48,6 +48,12 @@ RE_SLUG = re.compile(r'^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$')
 RE_DEF = re.compile(rb"define\s*\(\s*['\"](DB_NAME|DB_USER|DB_PASSWORD|DB_HOST)['\"]\s*,\s*['\"]((?:\\.|[^'\"\\])*)['\"]")
 RE_PREFIX = re.compile(rb"\$table_prefix\s*=\s*['\"]([A-Za-z0-9_]+)['\"]")
 BATAS_WP = 600
+VD_INTI = '/usr/local/sbin/vd-wp-inti'
+VD_INTI_CORE = '/usr/local/share/vd-wp/core'
+# Paket plugin premium standar (zip dari situs Velocity, sidik folder sama di banyak situs): dipasang bila tak ada rilis lewat lisensi.
+# Satu grup dinaikkan bersama agar add-on tetap cocok dengan bb-plugin.
+PAKET = '/usr/local/share/vd-wp/paket'
+PAKET_GRUP = ('bb-plugin', 'bb-theme-builder', 'bb-ultimate-addon')
 
 
 def lapor(obj):
@@ -248,7 +254,8 @@ def ip_domain(user, domain):
 
 def ambil(domain, sub, ip):
     """(kode HTTP, header, HTML) beranda; https lalu http. Query acak agar tak dijawab cache halaman."""
-    for skema, port in (('https', 443), ('http', 80)):
+    # .lan (situs uji) tanpa sertifikat sendiri: https dijawab vhost bawaan → 200 palsu; vd-wp-inti juga pakai http
+    for skema, port in (('http', 80),) if domain.endswith('.lan') else (('https', 443), ('http', 80)):
         fh, hdr = tempfile.mkstemp(prefix='vdcms-')
         fb, isi = tempfile.mkstemp(prefix='vdcms-')
         os.close(fh)
@@ -339,16 +346,19 @@ _syarat = {}
 
 
 def syarat(jenis, slug):
-    """{php, wp} rilis terbaru di wordpress.org; {} bila bukan dari wordpress.org / gagal diambil."""
+    """{php, wp} rilis terbaru di wordpress.org; {'tutup': True} bila ditutup, {'luar': True} bila tak ada di
+    wordpress.org (premium/kustom); {} bila gagal diambil. Tanpa curl -f: keduanya dijawab HTTP 404 + JSON error."""
     if (jenis, slug) not in _syarat:
         url = ('https://api.wordpress.org/plugins/info/1.2/?action=plugin_information&request[slug]=%s' if jenis == 'plugin'
                else 'https://api.wordpress.org/themes/info/1.2/?action=theme_information&request[slug]=%s') % slug
         try:
-            d = json.loads(jalan(['curl', '-gfsS', '--max-time', '20', '-A', UA, url], 30)[1])
+            d = json.loads(jalan(['curl', '-gsS', '--max-time', '20', '-A', UA, url], 30)[1])
         except ValueError:
             d = None
-        _syarat[(jenis, slug)] = {'php': d.get('requires_php') or None, 'wp': d.get('requires') or None} \
-            if isinstance(d, dict) and not d.get('error') else {}
+        galat = str(d.get('error') or '').lower() if isinstance(d, dict) else ''
+        _syarat[(jenis, slug)] = {} if not isinstance(d, dict) else {'tutup': True} if galat == 'closed' or d.get('closed') \
+            else {'luar': True} if 'not found' in galat else {} if galat \
+            else {'php': d.get('requires_php') or None, 'wp': d.get('requires') or None}
     return _syarat[(jenis, slug)]
 
 
@@ -364,6 +374,47 @@ def wp_terbaru():
         except (ValueError, KeyError, IndexError, TypeError):
             _terbaru.append({})
     return _terbaru[0]
+
+
+_stabil = []
+
+
+def versi_cabang(v):
+    """Rilis terbaru di cabang x.y versi v (stable-check wordpress.org); None bila gagal."""
+    if not _stabil:
+        try:
+            _stabil.append(list(json.loads(jalan(['curl', '-fsS', '--max-time', '20', '-A', UA,
+                                                  'https://api.wordpress.org/core/stable-check/1.0/'], 30)[1])))
+        except (ValueError, TypeError):
+            _stabil.append([])
+    sama = [x for x in _stabil[0] if vt(x)[:2] == vt(v)[:2]]
+    return max(sama, key=vt) if sama else None
+
+
+def inti_bersama(user, akar):
+    """Nama domain bila situs memakai inti bersama vd-wp-inti (wp-includes symlink, situs di akar public_html), selain itu None."""
+    m = re.match(r'^/home/%s/domains/([a-z0-9.-]+)/public_html$' % re.escape(user), akar)
+    return m.group(1) if m and os.path.islink(os.path.join(akar, 'wp-includes')) and os.access(VD_INTI, os.X_OK) else None
+
+
+def paket_versi():
+    try:
+        with open(os.path.join(PAKET, 'versi.json')) as f:
+            return {k: v for k, v in json.load(f).items() if os.path.isfile(os.path.join(PAKET, k + '.zip'))}
+    except (OSError, ValueError):
+        return {}
+
+
+def versi_plugin(akar, slug):
+    for nama in (slug + '.php', 'fl-builder.php'):
+        try:
+            with open(os.path.join(akar, 'wp-content', 'plugins', slug, nama), errors='ignore') as f:
+                m = re.search(r'^[ \t/*#@]*Version:\s*([0-9][0-9.]*)', f.read(8192), re.M)
+            if m:
+                return m.group(1)
+        except OSError:
+            pass
+    return None
 
 
 def vt(v):
@@ -403,7 +454,9 @@ def periksa(user, akar, s, k, header, sisa):
         for slug in daftar:
             sy = syarat(jenis, slug)
             alasan, lain = None, {}
-            if jenis == 'plugin' and slug.lower() == 'kirki' and engine == 'MyISAM':
+            if sy.get('tutup'):
+                alasan = 'ditutup di wordpress.org — tidak ada rilis pembaruan; cek manual (jangan langsung dihapus)'
+            elif jenis == 'plugin' and slug.lower() == 'kirki' and engine == 'MyISAM':
                 alasan = 'tabel posts MyISAM — Kirki 6.4 gagal membuat tabelnya; ubah ke InnoDB dulu (manual)'
             elif sy.get('php') and php and vt(php)[:2] < vt(sy['php'])[:2]:
                 alasan = 'butuh PHP %s, PHP web situs %s' % (sy['php'], php)
@@ -412,15 +465,31 @@ def periksa(user, akar, s, k, header, sisa):
                 # Update minor tetap di cabang yang sama → plugin yang butuh cabang lebih tinggi baru bisa bila inti 'terbaru'
                 alasan = 'butuh WordPress %s (inti %s%s)' % (sy['wp'], wpv, ', update minor tetap di cabang ini' if mode in ('minor', 'cek') else '')
                 lain = {'wp_butuh': sy['wp']}
+            pv = paket_versi().get(slug) if jenis == 'plugin' and slug in PAKET_GRUP else None
+            if sy.get('luar') and pv:
+                lain['peringatan'] = 'premium: bila lisensi tak memberi rilis, dipasang dari paket standar Velocity %s (add-on Beaver ikut disamakan)' % pv
+            elif sy.get('luar'):
+                lain['peringatan'] = 'bukan dari wordpress.org (premium/kustom) — hanya terupdate bila lisensi/updater aktif di situs'
             p = folder_komponen(akar, jenis, slug)
             perlu = 2 * ukuran_mb(p) + 1 if p else 5  # zip + ekstrak baru sebelum folder lama dibuang
+            if pv:  # paket ikut menaikkan add-on grup yang terpasang
+                perlu += sum(2 * ukuran_mb(q) + 1 for q in (folder_komponen(akar, 'plugin', x) for x in PAKET_GRUP if x != slug) if q)
             if putus(jenis, slug, perlu, alasan, **lain):
                 lolos[jenis].append(slug)
                 if sisa is not None:
                     sisa -= perlu
     core = False
+    bersama = inti_bersama(user, akar)
     for m in ('minor', 'terbaru') if mode == 'cek' else (mode,) if mode in ('minor', 'terbaru') else ():
         perlu, alasan = (PERLU_INTI_MB, None) if m == 'minor' else (PERLU_INTI_TERBARU_MB, None)
+        if bersama:
+            perlu = 0  # inti bersama: ganti symlink lewat vd-wp-inti, tidak memakai kuota akun
+        if m == 'minor' and bersama:
+            ke = versi_cabang(wpv)
+            if not ke:
+                alasan = 'rilis cabang WordPress %s tak terbaca' % wpv
+            elif vt(ke) <= vt(wpv):
+                alasan = 'sudah rilis terbaru di cabang ini (%s)' % wpv
         if m == 'terbaru':
             if not baru.get('version'):
                 alasan = 'versi terbaru WordPress tak terbaca'
@@ -428,7 +497,8 @@ def periksa(user, akar, s, k, header, sisa):
                 alasan = 'sudah versi terbaru (%s)' % wpv
             elif baru.get('php') and php and vt(php)[:2] < vt(baru['php'])[:2]:
                 alasan = 'WordPress %s butuh PHP %s, PHP web situs %s' % (baru['version'], baru['php'], php)
-        if putus('core', m, perlu, alasan, ke=baru.get('version') if m == 'terbaru' else None) and mode != 'cek':
+        if putus('core', m, perlu, alasan, ke=baru.get('version') if m == 'terbaru' else versi_cabang(wpv) if bersama else None,
+                 **({'bersama': True} if bersama else {})) and mode != 'cek':
             core = m
             if sisa is not None:
                 sisa -= perlu
@@ -515,19 +585,23 @@ def satu_situs(user, s, wpcli, tanda, oleh):
         hasil['pesan'] = galat
         return hasil
     arsip = os.path.join(folder, 'komponen.tar.gz')
+    # Grup Beaver ikut dicadangkan: paket bisa menaikkan add-on yang tidak diminta
+    grup = [x for x in PAKET_GRUP if x not in plugin and folder_komponen(akar, 'plugin', x)] if set(plugin) & set(PAKET_GRUP) else []
     with tarfile.open(arsip, 'w:gz') as t:
-        for jenis, daftar in (('plugin', plugin), ('theme', tema)):
+        for jenis, daftar in (('plugin', plugin + grup), ('theme', tema)):
             for slug in daftar:
                 p = folder_komponen(akar, jenis, slug)
                 if p:
                     t.add(p, arcname=os.path.relpath(p, os.path.join(akar, 'wp-content')))
     arsip_inti = os.path.join(folder, 'inti.tar.gz')
-    if core == 'terbaru':
+    bersama = inti_bersama(user, akar)
+    inti_lama = versi_wp(akar)
+    if core == 'terbaru' and not bersama:
         cadangkan_inti(akar, arsip_inti)
     with open(os.path.join(folder, 'catatan.json'), 'w') as f:
         json.dump({'oleh': oleh, 'waktu': int(time.time()), 'akar': akar, 'plugin': plugin, 'tema': tema, 'core': core, 'cek': hasil['cek']}, f)
 
-    def langkah(nama, args, json_out=True):
+    def langkah(nama, args, json_out=True, minta=()):
         kode, out, err = wp(user, akar, wpcli, args)
         baris = (err.strip() or out.strip()).splitlines()
         fatal = [b for b in baris if re.search(r'Fatal error|Uncaught|^Error:', b)]
@@ -541,31 +615,104 @@ def satu_situs(user, s, wpcli, tanda, oleh):
                 if k['status'] not in ('Updated', 'Up to date'):
                     # Penyebab gagal per komponen = baris peringatan wp-cli yang menyebut slug-nya
                     k['alasan'] = next((b.strip()[:300] for b in baris if k['slug'] and k['slug'] in b), '')
+            # wp-cli diam-diam melewati komponen tanpa rilis baru ("Updated 1 of 2 (1 skipped)") → laporkan, jangan hilang
+            ada = {str(k['slug']).lower() for k in item['komponen']}
+            for slug in minta:
+                if slug.lower() not in ada:
+                    sy = syarat('plugin' if nama.startswith('plugin') else 'theme', slug)
+                    item['komponen'].append({'slug': slug, 'dari': None, 'ke': None, 'status': 'Tidak ada rilis', 'alasan':
+                                             'ditutup di wordpress.org' if sy.get('tutup') else
+                                             'premium/kustom tanpa lisensi atau updater aktif — pasang manual dari paket resmi' if sy.get('luar') else
+                                             'belum ada rilis baru yang bisa dipasang (perbaikan mungkin belum dirilis)'})
         hasil['langkah'].append(item)
         return item
 
+    def langkah_root(nama, cmd, batas=900):
+        kode, out, err = jalan(cmd, batas)
+        baris = (out.strip() + '\n' + err.strip()).strip().splitlines()
+        # Baris penentu vd-wp-inti (GANTI OK / GAGAL / sudah x), bukan baris log terakhir (mis. "reload php-fpm")
+        inti_baris = [b for b in baris if re.search(r'GANTI OK|GAGAL|: sudah ', b)]
+        item = {'langkah': nama, 'ok': kode == 0, 'pesan': ((inti_baris or baris or [''])[-1]).strip()[:300]}
+        if kode != 0:
+            item['catatan'] = [b.strip()[:300] for b in baris[-15:]]
+        hasil['langkah'].append(item)
+        return item
+
+    def pasang_paket(item):
+        """Komponen grup Beaver tanpa rilis / gagal unduh (updater lisensi menawarkan versi tapi unduhan ditolak tanpa lisensi)
+        → pasang dari paket standar, beserta add-on grup yang lebih lama."""
+        pv = paket_versi()
+        butuh = [k for k in item['komponen'] if k['status'] in ('Tidak ada rilis', 'Error') and k['slug'] in pv]
+        if not butuh:
+            return
+        for slug in PAKET_GRUP:
+            lama = versi_plugin(akar, slug)
+            if slug not in pv or not lama or vt(lama) >= vt(pv[slug]):
+                continue
+            kode, out, err = wp(user, akar, wpcli, ['plugin', 'install', os.path.join(PAKET, slug + '.zip'), '--force'])
+            k = next((x for x in item['komponen'] if x['slug'] == slug), None)
+            if not k:
+                k = {'slug': slug}
+                item['komponen'].append(k)
+            k.update(dari=lama, ke=pv[slug] if kode == 0 else None, status='Updated' if kode == 0 else 'Error', sumber='paket',
+                     alasan='' if kode == 0 else ((err.strip() or out.strip()).splitlines() or ['pasang paket gagal'])[-1][:300])
+        if all(k['status'] in ('Updated', 'Up to date') for k in item['komponen']):
+            item.update(ok=True, pesan='dipasang dari paket standar Velocity')
+            item.pop('catatan', None)
+        # Cache CSS/JS Beaver dibangun ulang (sama dengan FLBuilderModel::delete_asset_cache_for_all_posts)
+        cache = os.path.join(akar, 'wp-content', 'uploads', 'bb-plugin', 'cache')
+        if os.path.isdir(cache) and not os.path.islink(cache):
+            for n in os.listdir(cache):
+                f = os.path.join(cache, n)
+                if os.path.isfile(f) and not os.path.islink(f) and n.endswith(('.css', '.js')):
+                    os.unlink(f)
+
     if plugin:
-        p1 = langkah('plugin', ['plugin', 'update'] + plugin + ['--format=json'])
+        p1 = langkah('plugin', ['plugin', 'update'] + plugin + ['--format=json'], minta=plugin)
+        pasang_paket(p1)
     if tema:
-        langkah('tema', ['theme', 'update'] + tema + ['--format=json'])
-    if core:
+        langkah('tema', ['theme', 'update'] + tema + ['--format=json'], minta=tema)
+    if core and bersama:
+        # Inti bersama immutable: wp core update gagal. vd-wp-inti ganti = tukar symlink + update-db + uji, kembali otomatis
+        ke = versi_cabang(inti_lama) if core == 'minor' else wp_terbaru().get('version')
+        c = {'ok': False}
+        if ke and not os.path.isdir(os.path.join(VD_INTI_CORE, ke)):
+            c = langkah_root('inti-siapkan', [VD_INTI, 'siapkan-versi', ke])
+        if ke and os.path.isdir(os.path.join(VD_INTI_CORE, ke)):
+            c = langkah_root('inti', [VD_INTI, 'ganti', user, bersama, ke])
+            c['komponen'] = [{'slug': 'wordpress', 'dari': inti_lama, 'ke': versi_wp(akar), 'status': 'Updated' if c['ok'] else 'Error'}]
+        elif not ke:
+            hasil['langkah'].append({'langkah': 'inti', 'ok': False, 'pesan': 'versi tujuan WordPress tak terbaca'})
+        if c['ok']:
+            sisa = [x['slug'] for x in (p1['komponen'] if plugin else []) if x['status'] != 'Updated']
+            if sisa:
+                pasang_paket(langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa))
+    elif core:
         c = langkah('inti', ['core', 'update'] + (['--minor'] if core == 'minor' else []), False)
         if c['ok']:
             langkah('inti-db', ['core', 'update-db'], False)
             # Plugin yang menunggu inti lebih baru (mis. CF7 butuh WP 7.1) dicoba sekali lagi
             sisa = [x['slug'] for x in (p1['komponen'] if plugin else []) if x['status'] != 'Updated']
             if sisa:
-                langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'])
+                langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa)
     m = os.path.join(akar, '.maintenance')
     if os.path.isfile(m):
         os.unlink(m)
 
     hasil['http_sesudah'], _, html = ambil(domain, s.get('sub') or '', ip)
-    if hidup(hasil['http_sebelum']) and not hidup(hasil['http_sesudah']) and (plugin or tema or core == 'terbaru'):
+    if hidup(hasil['http_sebelum']) and not hidup(hasil['http_sesudah']) and (plugin or tema or core == 'terbaru' or (core and bersama)):
         try:
             if plugin or tema:
                 kembalikan(akar, arsip)
-            if core == 'terbaru':
+            # Inti bersama: hanya bila situs masih mati sesudah plugin/tema dipulihkan. vd-wp-inti menguji juga versi lama;
+            # ditolak = situs tetap error di versi lama → penyebab bukan inti, inti baru dibiarkan
+            if core and bersama and inti_lama and versi_wp(akar) != inti_lama and not hidup(cek_http(domain, s.get('sub') or '', ip)):
+                k = langkah_root('inti-kembali', [VD_INTI, 'ganti', user, bersama, inti_lama])
+                hasil['inti_dikembalikan'] = k['ok']
+                if not k['ok']:
+                    k['ok'] = True  # bukan kegagalan langkah: inti terbukti bukan penyebab
+                    k['pesan'] = 'inti tetap %s: situs juga error di %s, penyebab bukan inti' % (versi_wp(akar), inti_lama)
+            elif core == 'terbaru' and not bersama:
                 # DB sudah di-upgrade: tidak dikembalikan (versi db lebih baru aman untuk berkas lama); dump ada di cadangan
                 kembalikan_inti(akar, arsip_inti)
                 hasil['inti_dikembalikan'] = True

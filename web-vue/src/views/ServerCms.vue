@@ -22,6 +22,8 @@ const riwayat = pakaiPolling('/api/servers/cms/riwayat', 0)
 const servers = computed(() => cms.data.value?.servers || [])
 const job = computed(() => cms.data.value?.job || null)
 const berjalan = computed(() => job.value?.status === 'berjalan')
+// Job akun/perbaiki yang menunggu giliran (backend menjalankan satu per satu)
+const antrean = computed(() => cms.data.value?.antrean || [])
 const pilih = pilihServer()
 const terpilih = computed(() => servers.value.find((s) => s.name === pilih.value) || servers.value[0] || null)
 const TAB = ['situs', 'komponen', 'cpguard', 'riwayat']
@@ -35,6 +37,7 @@ const PESAN = {
   login_diperlukan: 'Sesi login habis atau belum masuk. Klik "Masuk dengan VD.net" di kanan atas.',
   server_tidak_dikenal: 'Server tidak dikenal; muat ulang halaman.',
   scan_sedang_jalan: 'Masih ada scan CMS berjalan. Tunggu sampai selesai.',
+  akun_sedang_diperbaiki: 'Akun ini sedang diperbaiki atau sudah ada di antrean.',
   kunci_ssh_installer_tidak_ada: 'Kunci SSH installer tidak ditemukan di PC dashboard.',
   forbidden: 'Ditolak: hanya bisa dijalankan dari halaman dashboard ini.',
   timeout: 'Server tidak menjawab (timeout).',
@@ -112,7 +115,9 @@ async function aturJadwal(nilai) {
   }
 }
 // Selama scan berjalan: muat ulang ringkas tiap 3 dtk; sesudah selesai muat detail & riwayat
-const timer = setInterval(() => { if (berjalan.value) cms.muatUlang() }, 3000)
+const timer = setInterval(() => { if (berjalan.value || antrean.value.length) cms.muatUlang() }, 3000)
+// Job antrean menyambung tanpa jeda (berjalan tetap true) → riwayat dimuat ulang tiap ganti job
+watch(() => job.value?.id, (now, dulu) => { if (dulu && now !== dulu) riwayat.muatUlang() })
 onBeforeUnmount(() => clearInterval(timer))
 watch(berjalan, (now, dulu) => {
   if (dulu && !now) {
@@ -416,12 +421,12 @@ async function jalankanPerbaiki() {
   if (!oleh.value.trim()) { Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true }); perb.buka = false; return }
   proses.value = true
   try {
-    await kirim('/api/servers/cms/perbaiki', {
+    const r = await kirim('/api/servers/cms/perbaiki', {
       server: terpilih.value.host, user: perb.user, oleh: oleh.value.trim(),
       situs: kirimanSitus(),
     })
     perb.buka = false
-    Object.assign(pesan, { teks: `Perbaikan akun ${perb.user} dimulai.`, galat: false })
+    Object.assign(pesan, { teks: r.status === 'antre' ? `Perbaikan akun ${perb.user} masuk antrean (urutan ${r.antrean_ke}); berjalan otomatis setelah job sebelumnya selesai.` : `Perbaikan akun ${perb.user} dimulai.`, galat: false })
     await cms.muatUlang()
   } catch (e) {
     Object.assign(pesan, { teks: pesanGalat(e.message), galat: true })
@@ -431,7 +436,7 @@ async function jalankanPerbaiki() {
 }
 // Hasil job perbaikan terakhir (berjalan atau selesai) untuk server terpilih
 const hasilPerbaiki = computed(() => (job.value?.jenis === 'perbaiki' && job.value.target === terpilih.value?.host ? job.value : null))
-const statusKomp = { Updated: 'diperbarui', 'Up to date': 'sudah terbaru', Error: 'gagal' }
+const statusKomp = { Updated: 'diperbarui', 'Up to date': 'sudah terbaru', Error: 'gagal', 'Tidak ada rilis': 'tidak ada rilis baru' }
 // Perbaikan terakhir per path: dari riwayat (detail.perbaikan) + job perbaikan yang baru selesai di server ini
 const perbaikanTerakhir = computed(() => {
   const out = { ...(detail.value?.perbaikan || {}) }
@@ -512,6 +517,7 @@ const cacheHasil = new Map()
           <span class="redup"> · {{ job.oleh }} · {{ durasi(job) }}</span>
           <div class="redup kecil-teks">{{ labelKemajuan }}</div>
           <div class="garis-jalan"><span :style="{ width: `${persenKemajuan}%` }" /></div>
+          <div v-if="antrean.length" class="redup kecil-teks">Antrean: {{ antrean.map((a) => `${a.jenis === 'perbaiki' ? 'perbaiki' : 'scan'} ${a.user}`).join(', ') }}</div>
         </div>
       </div>
 
@@ -634,7 +640,7 @@ const cacheHasil = new Map()
                       </td>
                       <td class="kanan">
                         <button v-if="sedangDiperbaiki(s)" type="button" class="tombol kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }}</button>
-                        <button v-else-if="bisaDiperbaiki(rencanaSitus(s))" type="button" class="tombol kecil" :disabled="proses || berjalan" @click="bukaPerbaiki(s, false)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki</button>
+                        <button v-else-if="bisaDiperbaiki(rencanaSitus(s))" type="button" class="tombol kecil" :disabled="proses" @click="bukaPerbaiki(s, false)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki</button>
                         <button v-if="s.temuan.length" type="button" class="tombol garis kecil" :aria-expanded="buka.has(s.path)" @click="alihBuka(s.path)">{{ buka.has(s.path) ? 'Tutup' : 'Rincian' }}</button>
                       </td>
                     </tr>
@@ -643,7 +649,7 @@ const cacheHasil = new Map()
                         <div class="rinci-isi">
                         <p class="redup kecil-teks"><code>{{ s.path }}</code><template v-if="s.mu_plugin.length"> · mu-plugins: {{ s.mu_plugin.join(', ') }}</template></p>
                         <button v-if="jobPerbaiki?.user === s.user" type="button" class="tombol garis kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }} akun {{ s.user }}</button>
-                        <button v-else-if="situsAkun(s.user).length > 1" type="button" class="tombol garis kecil" :disabled="proses || berjalan" @click="bukaPerbaiki(s, true)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki semua situs akun {{ s.user }} ({{ situsAkun(s.user).length }})</button>
+                        <button v-else-if="situsAkun(s.user).length > 1" type="button" class="tombol garis kecil" :disabled="proses" @click="bukaPerbaiki(s, true)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki semua situs akun {{ s.user }} ({{ situsAkun(s.user).length }})</button>
                         <div v-for="t in s.temuan" :key="t.jenis + t.slug" class="rinci-komp">
                           <div class="rinci-kepala">
                             <span class="lencana abu">{{ JENIS[t.jenis] }}</span>
@@ -783,7 +789,8 @@ const cacheHasil = new Map()
             <li v-for="x in [...r.plugin.map((y) => ({ ...y, j: 'plugin' })), ...r.tema.map((y) => ({ ...y, j: 'theme' }))]" :key="x.j + x.slug" :class="{ lewat: putusan(r.s.path, x.j, x.slug)?.ok === false }"><label class="pilih-komp">
               <input type="checkbox" :checked="dipilih(r, x.j, x.slug)" :disabled="!!perb.blokir || putusan(r.s.path, x.j, x.slug)?.ok === false" @change="alihPilih(kunciKomp(r.s.path, x.j, x.slug))">
               <span><span class="lencana abu">{{ x.j === 'plugin' ? 'Plugin' : 'Tema' }}</span> {{ x.nama }} <span class="redup">{{ x.dari }} → {{ x.ke ? `terbaru (≥ ${x.ke})` : 'terbaru' }}</span>
-              <span v-if="putusan(r.s.path, x.j, x.slug)?.ok === false" class="kuning-teks">— dilewati: {{ putusan(r.s.path, x.j, x.slug).alasan }}</span></span></label></li>
+              <span v-if="putusan(r.s.path, x.j, x.slug)?.ok === false" class="kuning-teks">— dilewati: {{ putusan(r.s.path, x.j, x.slug).alasan }}</span>
+              <small v-else-if="putusan(r.s.path, x.j, x.slug)?.peringatan" class="kuning-teks blok">⚠ {{ putusan(r.s.path, x.j, x.slug).peringatan }}</small></span></label></li>
             <li v-for="x in r.lewat" :key="'l' + x.slug" class="redup"><s>{{ x.nama }} {{ x.dari }}</s> — dilewati: {{ x.alasan }}</li>
           </ul>
         </div>
@@ -791,7 +798,7 @@ const cacheHasil = new Map()
       <p class="redup kecil-teks">Plugin premium tanpa sumber update atau situs yang kuotanya penuh bisa gagal; hasil per situs tampil sesudah selesai.</p>
       <div class="aksi-dialog">
         <button type="button" class="tombol garis" @click="perb.buka = false">Batal</button>
-        <button type="button" class="tombol bahaya" :disabled="proses || berjalan || perb.memeriksa || !jumlahKomp" @click="jalankanPerbaiki">Jalankan perbaikan</button>
+        <button type="button" class="tombol bahaya" :disabled="proses || perb.memeriksa || !jumlahKomp" @click="jalankanPerbaiki">Jalankan perbaikan</button>
       </div>
     </Dialog>
     <Dialog :buka="rincian.buka" :judul="`Perbaikan ${rincian.h ? (relatif(rincian.h.path) || rincian.h.domain) : ''}`" lebar="680px" @tutup="rincian.buka = false">

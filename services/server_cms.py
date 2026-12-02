@@ -46,6 +46,10 @@ TINGKAT_HURUF = {'c': 'kritis', 'h': 'tinggi', 'm': 'sedang', 'l': 'rendah', 'n'
 
 _job = {}
 _kunci = threading.Lock()
+# Antrean job akun/perbaiki (FIFO): dulu ditolak 409 bila ada job berjalan → klik Perbaiki "kadang tidak jalan"
+# (scan akun dari sesi lain/cek suspend memegang kunci yang sama). Tetap satu per satu: _gabung_akun menulis tanpa kunci.
+_antrean = []
+_seq = [0]
 _daftar_server = None
 _ssh_key_file = None
 _kirim_tg = None
@@ -389,16 +393,51 @@ def _notif_baru(nama, lama, baru):
               'cms_baru', nama, '|'.join(vp)[:200], {'baru': len(tambah), 'kritis': kritis, 'kritis_vp': len(vp)})
 
 
+def _id():
+    _seq[0] += 1
+    return f"{time.strftime('%Y%m%d-%H%M%S')}-{_seq[0] % 1000:03d}"
+
+
+def _bungkus(job, kerja, args):
+    """Jalankan job lalu mulai job antrean berikutnya (juga bila job ini gagal)."""
+    try:
+        kerja(job, *args)
+    finally:
+        with _kunci:
+            lanjut = _antrean.pop(0) if _antrean else None
+            if lanjut:
+                lanjut[0].update(status='berjalan', mulai=int(time.time()))
+        if lanjut:
+            threading.Thread(target=_bungkus, args=lanjut, daemon=True).start()
+
+
+def _jalan_atau_antre(job, kerja, args):
+    """Mulai job akun/perbaiki sekarang, atau masukkan ke antrean bila ada job lain berjalan."""
+    with _kunci:
+        sibuk = bool(_antrean) or any(j['status'] == 'berjalan' for j in _job.values())
+        job['status'] = 'antre' if sibuk else 'berjalan'
+        _job[job['id']] = job
+        if sibuk:
+            _antrean.append((job, kerja, args))
+            job['antrean_ke'] = len(_antrean)
+            return
+    threading.Thread(target=_bungkus, args=(job, kerja, args), daemon=True).start()
+
+
+def _sama_di_antrean(jenis, host, user):
+    return next((j for j, _, _ in _antrean if j.get('jenis') == jenis and j['target'] == host and j.get('user') == user), None)
+
+
 def _mulai(servers, key, oleh, target, jadwal=False):
-    job = {'id': time.strftime('%Y%m%d-%H%M%S'), 'mulai': int(time.time()), 'oleh': oleh, 'status': 'berjalan',
+    job = {'id': _id(), 'mulai': int(time.time()), 'oleh': oleh, 'status': 'berjalan',
            'target': target, 'server': [s['name'] for s in servers]}
     if jadwal:
         job['jadwal'] = True
     with _kunci:
-        if any(j['status'] == 'berjalan' for j in _job.values()):
+        if _antrean or any(j['status'] == 'berjalan' for j in _job.values()):
             return None
         _job[job['id']] = job
-    threading.Thread(target=_kerja, args=(job, servers, key), daemon=True).start()
+    threading.Thread(target=_bungkus, args=(job, _kerja, (servers, key)), daemon=True).start()
     return job
 
 
@@ -592,13 +631,13 @@ def scan_akun_mulai(payload):
     key = _ssh_key_file()
     if not key:
         return {'error': 'kunci_ssh_installer_tidak_ada'}, 500
-    job = {'id': time.strftime('%Y%m%d-%H%M%S'), 'jenis': 'akun', 'mulai': int(time.time()), 'oleh': oleh, 'status': 'berjalan',
-           'target': srv['host'], 'server': [srv['name']], 'user': user}
     with _kunci:
-        if any(j['status'] == 'berjalan' for j in _job.values()):
-            return {'error': 'scan_sedang_jalan'}, 409
-        _job[job['id']] = job
-    threading.Thread(target=_kerja_akun, args=(job, srv, key), daemon=True).start()
+        sudah = _sama_di_antrean('akun', srv['host'], user)
+    if sudah:  # permintaan ganda akun yang sama cukup sekali
+        return sudah, 200
+    job = {'id': _id(), 'jenis': 'akun', 'mulai': int(time.time()), 'oleh': oleh,
+           'target': srv['host'], 'server': [srv['name']], 'user': user}
+    _jalan_atau_antre(job, _kerja_akun, (srv, key))
     return job, 200
 
 
@@ -651,13 +690,14 @@ def perbaiki_mulai(payload):
     key = _ssh_key_file()
     if not key:
         return {'error': 'kunci_ssh_installer_tidak_ada'}, 500
-    job = {'id': time.strftime('%Y%m%d-%H%M%S'), 'jenis': 'perbaiki', 'mulai': int(time.time()), 'oleh': oleh, 'status': 'berjalan',
-           'target': srv['host'], 'server': [srv['name']], 'user': user, 'rencana': rencana, 'situs': []}
     with _kunci:
-        if any(j['status'] == 'berjalan' for j in _job.values()):
-            return {'error': 'scan_sedang_jalan'}, 409
-        _job[job['id']] = job
-    threading.Thread(target=_kerja_perbaiki, args=(job, srv, key, rencana), daemon=True).start()
+        if _sama_di_antrean('perbaiki', srv['host'], user) or any(
+                j['status'] == 'berjalan' and j.get('jenis') == 'perbaiki' and j['target'] == srv['host'] and j.get('user') == user
+                for j in _job.values()):
+            return {'error': 'akun_sedang_diperbaiki'}, 409
+    job = {'id': _id(), 'jenis': 'perbaiki', 'mulai': int(time.time()), 'oleh': oleh,
+           'target': srv['host'], 'server': [srv['name']], 'user': user, 'rencana': rencana, 'situs': []}
+    _jalan_atau_antre(job, _kerja_perbaiki, (srv, key, rencana))
     return job, 200
 
 
@@ -679,8 +719,9 @@ def ringkasan():
                         wp_terbaru=d.get('wp_terbaru'))
         out.append(item)
     berjalan = next((j for j in _job.values() if j['status'] == 'berjalan'), None)
-    terakhir = max(_job.values(), key=lambda j: j['mulai'], default=None)
-    return {'servers': out, 'job': berjalan or terakhir, 'sumber': API, 'jadwal': jadwal_baca(), 'jam_jadwal': '%02d:%02d' % JAM_JADWAL}
+    terakhir = max((j for j in _job.values() if j['status'] != 'antre'), key=lambda j: j['mulai'], default=None)
+    antrean = [{k: j.get(k) for k in ('id', 'jenis', 'user', 'target', 'server', 'oleh')} for j, _, _ in _antrean]
+    return {'servers': out, 'job': berjalan or terakhir, 'antrean': antrean, 'sumber': API, 'jadwal': jadwal_baca(), 'jam_jadwal': '%02d:%02d' % JAM_JADWAL}
 
 
 def _perbaikan_terakhir(host):
