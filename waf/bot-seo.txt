@@ -92,3 +92,6 @@ orbbot/
 lanumbot
 # 1 Des 2026: SiteDecayBot (pemeriksa tautan mati) ±575 req lolos/24j ke ±180 situs.
 sitedecaybot
+# 2 Des 2026: KStandBot (url-classification) ±64 lolos, webXtrendBot ±13 lolos
+kstandbot
+webxtrendbot

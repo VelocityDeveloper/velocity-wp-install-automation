@@ -119,3 +119,12 @@ chainofsalebot
 (compatible; ev-crawler/
 mtsscanner/
 bastionguard-domaincrawler
+# 2 Des 2026: ukur sanke+shiro 24j (req lolos ke PHP)
+splitclubbot
+howhumanbot
+cgmsearchbot
+rmagedonbot
+generalretrievalbot
+nbdwebsitecrawler
+velenpublicwebcrawler
+domains-distillery
