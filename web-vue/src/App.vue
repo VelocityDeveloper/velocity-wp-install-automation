@@ -76,7 +76,8 @@ const NAV = [
   { grup: 'pantau', label: 'Pemantauan', ikon: 'pantau', anak: [
     { ke: '/notif-email', label: 'Notif Email', ikon: 'email' },
     { ke: '/tutorial', label: 'Statistik Tutorial', ikon: 'tutorial' },
-    { ke: '/report', label: 'Report', ikon: 'laporan' },
+    { ke: '/report', label: 'Report', ikon: 'laporan', tepat: true },
+    { ke: '/report-bot-security', label: 'Report Bot Security', ikon: 'perisai' },
     { ke: '/object-storage', label: 'Object Storage', ikon: 'awan' },
     { ke: '/migrasi', label: 'Migrasi Farnaz', ikon: 'server', tepat: true },
   ] },

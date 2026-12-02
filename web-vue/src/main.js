@@ -39,6 +39,7 @@ const ObjectStorage = () => import('./views/ObjectStorage.vue')
 const VelocityUpdate = () => import('./views/VelocityUpdate.vue')
 const Profil = () => import('./views/Profil.vue')
 const Security = () => import('./views/Security.vue')
+const ReportBotSecurity = () => import('./views/ReportBotSecurity.vue')
 
 const routes = [
   { path: '/', name: 'beranda', component: Beranda, meta: { judul: 'Dashboard' } },
@@ -80,6 +81,7 @@ const routes = [
   { path: '/object-storage', component: ObjectStorage, meta: { judul: 'Object Storage' } },
   { path: '/pc-backup/restore', redirect: '/pc-backup/backup' },
   { path: '/report', component: Report, meta: { judul: 'Report Harian' } },
+  { path: '/report-bot-security', component: ReportBotSecurity, meta: { judul: 'Report Bot Security' } },
   { path: '/notif-email', component: NotifEmail, meta: { judul: 'Notif Email' } },
   // Sengaja tidak ada di menu (NAV App.vue): dibuka lewat alamat langsung
   { path: '/velocity-update', component: VelocityUpdate, meta: { judul: 'Velocity Update' } },
