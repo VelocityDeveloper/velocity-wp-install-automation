@@ -1,0 +1,11 @@
+[Unit]
+Description=Installer: pasang ulang Paket F yang ditahan tanpa referensi tema bila form klien berubah (SHA-256)
+After=installer-status.service network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+# AUTOPILOT_MODE=active menjalankan dry-run/apply; selain itu hanya mencatat.
+EnvironmentFile=-/etc/velocity/installer-autopilot.env
+ExecStart=/usr/bin/python3 -u /opt/velocity-wp-install-automation/scripts/installer-tunggu-referensi
+TimeoutStartSec=5min

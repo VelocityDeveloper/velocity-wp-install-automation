@@ -1,0 +1,10 @@
+[Unit]
+Description=Cek SHA form klien Paket F tertahan tiap 5 menit
+
+[Timer]
+OnBootSec=6min
+OnUnitInactiveSec=5min
+Unit=installer-tunggu-referensi.service
+
+[Install]
+WantedBy=timers.target

@@ -585,14 +585,34 @@ trap 'rm -f "$LOG_AWAL_RUN"; rapikan_pemilik' EXIT
 # sebelum WordPress dipasang + notif Telegram; PM melengkapi referensi di form atau menulis
 # `velocity_child_theme=<slug>` di manifest, lalu menjalankan apply lagi. Situs yang sudah pernah
 # selesai (log SUCCESS: COMPLETE) tidak ikut aturan ini.
-if [[ "$MODE" == "apply" ]] && grep -qiE '^paket=paket *f *$' "$MANIFEST" \
-   && ! grep -q 'SUCCESS: COMPLETE' "$LOG" 2>/dev/null; then
-  cek_ref=$(timeout 300 /usr/bin/python3 "$SCRIPTS/velocity-child-theme" "$DOMAIN" --paket "Paket F" \
+# Sejak 2026-12-02 (perintah user) juga semua project DP berjenis Pembuatan (WordPress, bukan
+# konsep/Laravel) paket apa pun -> tahap dp_tanpa_referensi_tema. Paket desain custom (G, Portal
+# Berita Custom, Toko Online Custom) tidak memakai child theme referensi -> tidak ditahan.
+# scripts/installer-tunggu-referensi menjalankan ulang otomatis begitu SHA form/manifest berubah.
+dp_pembuatan() {
+  curl -s -m 30 "${INSTALLER_API:-http://127.0.0.1:9121}/api/installer" 2>/dev/null | /usr/bin/python3 -c '
+import json, sys
+d = sys.argv[1].lower()
+r = next((r for r in json.load(sys.stdin).get("domains") or [] if str(r.get("domain")).lower() == d), {})
+sys.exit(0 if r.get("dp") and not r.get("laravel") and any(str(j).startswith("Pembuatan") for j in r.get("jenis") or []) else 1)
+' "$DOMAIN" 2>/dev/null
+}
+tahan_ref=''
+if [[ "$MODE" == "apply" ]] && ! grep -q 'SUCCESS: COMPLETE' "$LOG" 2>/dev/null; then
+  if grep -qiE '^paket=paket *f *$' "$MANIFEST"; then
+    tahan_ref=paket_f_tanpa_referensi_tema
+  elif ! paket_desain_custom && dp_pembuatan; then
+    tahan_ref=dp_tanpa_referensi_tema
+  fi
+fi
+if [[ -n "$tahan_ref" ]]; then
+  cek_ref=$(timeout 300 /usr/bin/python3 "$SCRIPTS/velocity-child-theme" "$DOMAIN" \
+    --paket "$(sed -n 's/^paket=//p' "$MANIFEST" | head -1)" \
     --override "$(sed -n 's/^velocity_child_theme=//p' "$MANIFEST" | head -1)" --no-download 2>/dev/null || true)
   if [[ "$(sed -n 's/^status=//p' <<<"$cek_ref" | head -1)" == no_ref ]]; then
-    printf '[%s] child_theme:no_ref:: paket_f_tanpa_referensi_tema: instalasi ditahan\n' "$(date -Is)" >> "$LOG"
-    state FAILED paket_f_tanpa_referensi_tema
-    notify FAILED paket_f_tanpa_referensi_tema
+    printf '[%s] child_theme:no_ref:: %s: instalasi ditahan\n' "$(date -Is)" "$tahan_ref" >> "$LOG"
+    state FAILED "$tahan_ref"
+    notify FAILED "$tahan_ref"
     exit 5
   fi
 fi

@@ -408,7 +408,16 @@ def build_message(domain, status, stage, paket='', theme='', maintenance='', log
                 f'Form klien tidak menyebut desain/web contoh, jadi child theme tidak bisa dipilih. '
                 f'WordPress belum dipasang.\n'
                 f'Tindak lanjut: minta referensi desain ke klien (isi TEMPLATE YANG DIPILIH di form) '
-                f'atau tulis <code>velocity_child_theme=&lt;slug&gt;</code> di manifest, lalu jalankan apply lagi.')
+                f'atau tulis <code>velocity_child_theme=&lt;slug&gt;</code> di manifest. '
+                f'Installer jalan ulang otomatis maks 5 menit sesudah form/manifest berubah.')
+    if stage == 'dp_tanpa_referensi_tema':
+        # Project DP Pembuatan paket apa pun tanpa referensi tema (perintah user 2026-12-02).
+        return (f'⛔ <b>Instalasi project DP ditahan: belum ada referensi tema</b>\n{head}'
+                f'Form klien tidak menyebut desain/web contoh, jadi child theme tidak bisa dipilih. '
+                f'WordPress belum dipasang.\n'
+                f'Tindak lanjut: minta referensi desain ke klien (isi TEMPLATE YANG DIPILIH di form) '
+                f'atau tulis <code>velocity_child_theme=&lt;slug&gt;</code> di manifest. '
+                f'Installer jalan ulang otomatis maks 5 menit sesudah form/manifest berubah.')
     return (f'❌ <b>Instalasi gagal</b>\n{head}'
             f'Tahap: <code>{stage}</code>')
 

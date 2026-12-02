@@ -1,0 +1,144 @@
+#!/usr/bin/env python3
+"""Pasang ulang otomatis instalasi yang ditahan karena form belum menyebut referensi tema:
+`paket_f_tanpa_referensi_tema` (Paket F) dan `dp_tanpa_referensi_tema` (semua project DP
+berjenis Pembuatan WordPress, perintah user 2026-12-02; penahannya di installer-runner).
+
+Permintaan user 2026-12-02 (gifanisemesta.com, project DP, menunggu 4,5 jam
+sampai ada yang menjalankan apply lagi sesudah form dilengkapi):
+- domain baru tertahan -> simpan SHA-256 berkas form klien (FORM ISIAN di folder
+  On Progress) + baris velocity_child_theme= di manifest;
+- tiap 5 menit (installer-tunggu-referensi.timer) SHA dihitung ulang; berubah ->
+  dry-run, lalu apply bila dry-run OK dan situs masih kosong (installer-runner
+  membaca ulang form di tiap run);
+- ditahan lagi -> kembali menunggu dengan SHA baru; selesai/gagal lain -> dilepas
+  (installer-runner sudah mengirim notifikasinya).
+Hanya domain yang masih di antrean CRM. AUTOPILOT_MODE selain active = hanya mencatat.
+"""
+import datetime
+import hashlib
+import importlib.machinery
+import importlib.util
+import json
+import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+
+
+def _muat(nama, berkas):
+    loader = importlib.machinery.SourceFileLoader(nama, str(REPO / 'scripts' / berkas))
+    spec = importlib.util.spec_from_loader(nama, loader)
+    modul = importlib.util.module_from_spec(spec)
+    loader.exec_module(modul)
+    return modul
+
+
+ap = _muat('installer_autopilot', 'installer-autopilot')
+from client_form import berkas_form  # noqa: E402  (sys.path diisi installer-autopilot)
+from folder_klien import folder_klien  # noqa: E402
+
+PETA = ap.STATE / 'tunggu-referensi.json'
+TAHAN = ('paket_f_tanpa_referensi_tema', 'dp_tanpa_referensi_tema')
+TUNGGU_MAKS = datetime.timedelta(days=30)
+
+
+def sha_form(root, domain):
+    h = hashlib.sha256()
+    for p in berkas_form(folder_klien(domain)):
+        h.update(p.name.encode())
+        h.update(p.read_bytes())
+    try:
+        baris = [b for b in (Path(root) / domain / f'{domain}.txt').read_text().splitlines()
+                 if b.startswith('velocity_child_theme=')]
+    except OSError:
+        baris = []
+    h.update('\n'.join(baris).encode())
+    return h.hexdigest()
+
+
+def waktu(teks):
+    try:
+        return datetime.datetime.fromisoformat(str(teks))
+    except ValueError:
+        return ap.utcnow()
+
+
+def main():
+    aktif = ap.MODE == 'active'
+    code, data = ap.api('GET', '/api/installer')
+    if code != 200:
+        print(json.dumps({'event': 'tunggu_referensi_api_gagal', 'code': code}), flush=True)
+        return 1
+    root = data.get('root') or '/home/project'
+    rows = {r['domain']: r for r in data.get('domains') or []}
+    peta = ap.read_json(PETA, {})
+    now = ap.utcnow()
+    aksi = []
+
+    for domain, r in rows.items():
+        if domain not in peta and r.get('status') == 'FAILED' and r.get('stage') in TAHAN and r.get('crm_status'):
+            peta[domain] = {'fase': 'tunggu', 'sha': sha_form(root, domain), 'sejak': now.isoformat()}
+            aksi.append({'domain': domain, 'aksi': 'mulai_tunggu'})
+
+    def lepas(domain, alasan, kabari=False):
+        del peta[domain]
+        aksi.append({'domain': domain, 'aksi': 'lepas', 'alasan': alasan})
+        if kabari and aktif:
+            ap.notify(domain, 'MANUAL', 'tunggu_referensi:' + alasan)
+
+    def jalankan(domain, entry, mode):
+        mulai = ap.utcnow().isoformat()
+        code, res = ap.api('POST', '/api/installer/run', {'domain': domain, 'mode': mode})
+        if code == 200:
+            entry.update(fase=mode, mulai=mulai)
+        aksi.append({'domain': domain, 'aksi': mode, 'hasil': code if code == 200 else res.get('error') or code})
+        return code == 200
+
+    for domain, entry in list(peta.items()):
+        r = rows.get(domain) or {}
+        fase = entry.get('fase')
+        if not r.get('crm_status'):
+            lepas(domain, 'keluar_antrean_crm')
+        elif fase == 'tunggu':
+            if now - waktu(entry.get('sejak')) > TUNGGU_MAKS:
+                # Tetap di peta agar baris FAILED yang sama tidak diambil lagi tiap 5 menit.
+                entry['fase'] = 'berhenti'
+                aksi.append({'domain': domain, 'aksi': 'berhenti_30_hari'})
+                continue
+            sha = sha_form(root, domain)
+            if sha == entry.get('sha'):
+                continue
+            aksi.append({'domain': domain, 'aksi': 'form_berubah'})
+            # SHA baru disimpan hanya bila dry-run benar-benar mulai; gagal mulai = dicoba lagi 5 menit lagi.
+            if aktif and jalankan(domain, entry, 'dry-run'):
+                entry['sha'] = sha
+        elif fase in ('dry-run', 'apply'):
+            status, stage = ap.run_state(domain, entry.get('mulai'))
+            if status in (None, 'RUNNING'):
+                if now - waktu(entry.get('mulai')) > ap.STUCK_AFTER:
+                    lepas(domain, f'{fase}_macet', kabari=True)
+                continue
+            if fase == 'dry-run':
+                hasil = ap.last_result(domain)
+                if status != 'SUCCESS' or stage != 'DRY_RUN_OK':
+                    lepas(domain, 'dry_run_gagal:' + str(hasil.get('problems') or hasil.get('error') or stage), kabari=True)
+                elif hasil.get('remote_check') != 'ok' or hasil.get('site') != 'empty':
+                    # Situs sudah diisi orang lain sejak ditahan: jangan ditimpa.
+                    lepas(domain, f"situs_tidak_kosong:{hasil.get('remote_check')}/{hasil.get('site')}", kabari=True)
+                elif aktif and not jalankan(domain, entry, 'apply'):
+                    lepas(domain, 'apply_tidak_mulai', kabari=True)
+            elif stage in TAHAN:
+                entry.update(fase='tunggu', sha=sha_form(root, domain), sejak=now.isoformat())
+                aksi.append({'domain': domain, 'aksi': 'masih_tanpa_referensi'})
+            else:
+                lepas(domain, f'apply_{status}:{stage}')
+
+    if aktif:
+        ap.write_json(PETA, peta)
+    print(json.dumps({'event': 'tunggu_referensi', 'mode': ap.MODE, 'menunggu': sorted(peta), 'aksi': aksi},
+                     ensure_ascii=False), flush=True)
+    return 0
+
+
+if __name__ == '__main__':
+    sys.exit(main())

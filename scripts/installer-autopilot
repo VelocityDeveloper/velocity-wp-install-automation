@@ -140,7 +140,11 @@ def skip_reason(row, journal, today):
     if not row.get('folder'):
         return 'folder_belum_tersinkron'
     jenis = set(row.get('jenis') or [])
-    if 'Redesign' in jenis or not jenis & AUTO_JENIS:
+    # Project DP: semua jenis Pembuatan (mis. 'Pembuatan Tanpa Domain+Hosting', saktiyasatomo.com
+    # 1 Des terlewat), kecuali konsep & apk custom (perintah user 2026-12-02). Laravel disaring di bawah.
+    dp_pembuatan = row.get('dp') and any(j.startswith('Pembuatan') and 'konsep' not in j and 'custom' not in j
+                                         for j in jenis)
+    if 'Redesign' in jenis or not (jenis & AUTO_JENIS or dp_pembuatan):
         return 'jenis_redesign_atau_lain'
     if row.get('laravel'):
         # Deskripsi CRM menyebut Laravel: dikerjakan lewat installer Laravel, bukan WordPress.
