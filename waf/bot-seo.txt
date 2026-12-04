@@ -95,3 +95,5 @@ sitedecaybot
 # 2 Des 2026: KStandBot (url-classification) ±64 lolos, webXtrendBot ±13 lolos
 kstandbot
 webxtrendbot
+# 4 Des 2026: pemindai SERP (79+46 situs, 1 IP OVH).
+serpminerbot

@@ -131,3 +131,12 @@ domains-distillery
 br-crawler
 clippertools
 chatbotleadfinder
+# Ditambah 4 Des 2026 (ukur sanke+shiro 24 jam, lolos ke PHP): scraper berita/gambar, pemanen kontak, AI.
+swinorbot
+homepageresearchbot
+newshuntbot
+newsapibot
+pexelsbot
+xiaomimimobot
+veskonbot
+lead research pilot
