@@ -25,6 +25,8 @@ SENT_LOG = Path('/var/lib/velocity/installer/telegram-sent.jsonl')
 LOG_DIR = Path('/var/lib/velocity/installer')
 API = 'https://api.telegram.org/bot{token}/sendMessage'
 RENCANA_DIR = Path('/var/lib/velocity/fse-rencana')
+# Project DP yang dicatat installer-autopilot (keputusan user 2026-11-23).
+DP_PETA = LOG_DIR / 'dp-antrean.json'
 # Nama pemeriksaan audit kemiripan (scripts/fse-audit-kemiripan) dalam bahasa PM.
 NAMA_CEK = {
     'latar_gelap': 'latar gelap', 'logo_posisi': 'posisi logo', 'menu_posisi': 'posisi menu',
@@ -76,6 +78,28 @@ def chats_tanpa_selesai():
         except OSError:
             pass
     return {c.strip().strip('"\'') for c in nilai.split(',') if c.strip().strip('"\'')}
+
+
+def pm_dp():
+    """(token, [chat]) penerima PM untuk project DP: TELEGRAM_CHAT_PM_DP (dipisah koma) dan
+    TELEGRAM_BOT_TOKEN_PM_DP (kosong = token utama) di telegram.env. Kosong = tidak dikirim."""
+    cfg = {}
+    try:
+        for line in CONFIG.read_text().splitlines():
+            k, _, v = line.strip().partition('=')
+            cfg[k.strip()] = v.strip()
+    except OSError:
+        pass
+    token = cfg.get('TELEGRAM_BOT_TOKEN_PM_DP') or cfg.get('TELEGRAM_BOT_TOKEN', '')
+    chats = [c.strip().strip('"\'') for c in cfg.get('TELEGRAM_CHAT_PM_DP', '').split(',') if c.strip().strip('"\'')]
+    return token.strip(), chats
+
+
+def project_dp(domain):
+    try:
+        return domain in json.loads(DP_PETA.read_text())
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def manifest_situs_url(domain):
@@ -396,6 +420,10 @@ def build_message(domain, status, stage, paket='', theme='', maintenance='', log
             return (f'🟡 <b>Instalasi selesai, perlu dicek</b>\n{head}{links}\n'
                     f'Catatan: <code>{stage}</code>{perbaikan}{permintaan_form(domain) if "permintaan_form_klien" in stage else ""}')
         return f'✅ <b>Instalasi selesai</b>\n{head}{permintaan_selesai_agen(domain)}{links}'
+    if status == 'DP_TELAT':
+        return (f'⏰ <b>Project DP lewat 3 jam belum selesai installer</b>\n{head}'
+                f'Alasan: <code>{stage}</code>\n'
+                f'Project DP wajib selesai maksimal 3 jam sejak masuk project_list. Mohon segera dicek.')
     if status == 'CLAIMED':
         return (f'🤖 <b>Diambil alih autopilot</b>\n{head}'
                 f'Tahap: <code>{stage}</code>')
@@ -547,6 +575,23 @@ def main():
                          perbaikan_desain(domain) if 'desain_belum_mirip' in stage else '',
                          peringatan_tema(domain) if done else '')
     failed = 0
+    pm_token, pm_chats = pm_dp()
+    if status.upper() == 'DP_TELAT' or (done and project_dp(domain)):
+        teks_pm = text if status.upper() == 'DP_TELAT' else f'💰 <b>Project DP selesai — segera info klien</b>\n{text}'
+        if not pm_token or not pm_chats:
+            print('telegram: TELEGRAM_CHAT_PM_DP belum diset, PM project DP tidak dikabari', file=sys.stderr)
+        for chat in pm_chats:
+            try:
+                ok, message_id = send(pm_token, chat, teks_pm)
+            except (urllib.error.URLError, OSError, ValueError) as e:
+                print(f'telegram: gagal kirim ke PM {chat} ({e})', file=sys.stderr)
+                failed += 1
+                continue
+            if ok and message_id:
+                record_sent(domain, status, chat, message_id)
+            print(f'telegram: PM DP {"terkirim ke" if ok else "ditolak API untuk"} {chat}', file=sys.stderr)
+            failed += 0 if ok else 1
+        chats = [c for c in chats if c not in pm_chats]
     if done:
         lewati = chats_tanpa_selesai()
         for chat in [c for c in chats if c in lewati]:

@@ -1,0 +1,282 @@
+#!/usr/bin/env python3
+"""VelocityGuard: aset statis yang tidak ada di disk dijawab 404 oleh nginx, bukan 404 WordPress lewat PHP-FPM.
+
+Latar (sanke 27 Nov 2026): nginx meneruskan semua request ke Apache; .htaccess WordPress membelokkan berkas yang
+tidak ada ke index.php → tiap probe aset palsu (/theme/v2board/assets/umi.css, /static/sspanel/…) membangunkan pool
+PHP situs itu. Hari itu ±21 rb request statis 404 dalam ±9,5 jam, semuanya lewat PHP.
+
+Bagian nginx: /etc/nginx/velocity/statis-404.conf (level server, di-include dari /etc/nginx/webapps{,.ssl}.conf yang
+di-include semua vhost DirectAdmin) + map pengecualian host /etc/nginx/velocity/statis-404-http.conf (level http,
+di-include dari /etc/nginx/nginx-includes.conf): statis-lewati.map (otomatis) + statis-lewati-manual.map (tangan).
+
+JEBAKAN (27 Nov 09:40, aset SEMUA situs sanke 404 ±100 dtk, sudah dibatalkan):
+ - Apache mengirim berkas yang ADA lewat X-Accel → redirect internal /nginx_static_files/… → aturan level server jalan
+   LAGI dengan URI itu (tidak ada di disk) → 404. Jalur internal & lokasi webapps (roundcube/phpMyAdmin/…) WAJIB dilewati.
+ - `disable_symlinks if_not_owner from=$document_root` (nginx-defaults.conf) membuat `-f /etc/…` di luar docroot
+   gagal EACCES → pengecualian per berkas tak pernah berlaku; karena itu pakai map (ubah daftar = reload nginx).
+
+Skrip ini (timer tiap 10 mnt):
+ 1. Host dikecualikan bila .htaccess di docroot-nya punya RewriteRule internal (tanpa flag R/F/G) ke target selain
+    index.php / "-" : Laravel/CI (public/$1), penyamar path WordPress (/lib/ → wp-includes), dll. — aset mereka sah
+    tanpa berkas fisik di jalur URL. Juga docroot yang ada tapi tak terjangkau worker nginx.
+ 2. Memastikan baris include ada di webapps{,.ssl}.conf & nginx-includes.conf (DirectAdmin bisa menulis ulang);
+    bila ada yang berubah → `systemctl reload nginx` (lewat velocity-nginx-reload, aman dari reload beruntun).
+ 3. Diet webapps{,.ssl}.conf (3 Des 2026, target RAM): tiap location / `if` di sana disalin per blok server (±5.300) berikut
+    daftar aturan ModSecurity. 3 pasang `set $my_server_addr` + `if` IPv6 → map $vg_srv_addr (statis-404-http.conf),
+    2 location `~ ^/phpmyadmin` + `~ ^/pma` → 1. Perilaku sama; DirectAdmin menulis ulang berkas → diet dipasang lagi.
+
+Pemakaian:
+  velocityguard-statis-lewati            # jalankan
+  velocityguard-statis-lewati --kering   # cetak host yang dikecualikan, tanpa menulis apa pun
+  velocityguard-statis-lewati --uji-mandiri
+Batal: matikan timer, hapus baris include di /etc/nginx/webapps{,.ssl}.conf, reload nginx.
+"""
+import glob
+import json
+import os
+import pwd
+import re
+import subprocess
+import sys
+import time
+
+V = "/etc/nginx/velocity"
+SNIPPET = f"{V}/statis-404.conf"
+HTTP = f"{V}/statis-404-http.conf"
+PETA = f"{V}/statis-lewati.map"
+PETA_MANUAL = f"{V}/statis-lewati-manual.map"
+WEBAPPS = ("/etc/nginx/webapps.conf", "/etc/nginx/webapps.ssl.conf")
+SISIP = [(p, f"\tinclude {SNIPPET};  # VelocityGuard statis-404\n") for p in WEBAPPS]
+SISIP.append(("/etc/nginx/nginx-includes.conf", f"include {HTTP};  # VelocityGuard statis-404 (map host lewati)\n"))
+LOG = "/var/log/velocityguard-statis-lewati.log"
+
+ISI_SNIPPET = """# VelocityGuard 27 Nov 2026: aset statis yang TIDAK ada di disk -> 404 dari nginx (pool PHP-FPM tidak bangun).
+# favicon.ico sengaja tidak termasuk (WordPress menyajikan ikon situs lewat PHP). Host pengecualian: $vg_statis_lewati
+# (map di statis-404-http.conf). Jalur internal X-Accel (/nginx_static_files/) & lokasi webapps ber-root lain dilewati.
+# 3 Des 2026 (target RAM): 5 `if` -> 1. Tiap `if` level server = 1 salinan konfigurasi location + daftar aturan ModSecurity
+# per blok server (±5.300 blok). Syarat ekstensi/jalur/host kini dihitung map $vg_s404_berkas (statis-404-http.conf):
+# kandidat -> $request_filename, selain itu -> "/" (selalu ada, tidak pernah 404).
+if (!-e $vg_s404_berkas) { return 404; }
+"""
+ISI_HTTP = f"""# VelocityGuard statis-404: host yang asetnya sah tanpa berkas fisik di jalur URL (lihat velocityguard-statis-lewati).
+map $host $vg_statis_lewati {{
+    default 0;
+    include {PETA};
+    include {PETA_MANUAL};
+}}
+# 3 Des 2026 (target RAM): syarat statis-404 dihitung di sini (1 salinan level http), dipakai 1 `if` di statis-404.conf.
+# volatile = dihitung ulang tiap dipakai, sama seperti `if` lama saat redirect internal X-Accel (/nginx_static_files/).
+map $uri $vg_s404_uri {{
+    volatile;
+    default 0;
+    "~*/nginx_static_files/|^/(?:phpmyadmin|pma|roundcube|webmail|\\.well-known)(?:/|$)" 0;
+    "~*\\.(?:css|js|jpe?g|png|gif|webp|avif|svg|woff2?|ttf|eot|map)$" 1;
+}}
+map "$vg_statis_lewati$vg_s404_uri" $vg_s404_berkas {{
+    volatile;
+    default /;
+    "01" $request_filename;
+}}
+# 3 Des 2026 (target RAM): pengganti `set $my_server_addr` + `if` IPv6 di webapps*.conf DirectAdmin (lihat diet_webapps).
+map $server_addr $vg_srv_addr {{
+    default $server_addr;
+    "~^[0-9a-fA-F:]+$" "[$server_addr]";
+}}
+"""
+DIET = (
+    (re.compile(r"[ \t]*set \$my_server_addr \$server_addr;\n[ \t]*if \(\$server_addr ~ \^\[0-9a-fA-F:\]\+\$\) \{ set \$my_server_addr \[\$server_addr\]; \}\n"), ""),
+    (re.compile(r"(proxy_pass https?://)\$my_server_addr(:\d+;)"), r"\1$vg_srv_addr\2"),
+    (re.compile(r"([ \t]*location ~ )\^/phpmyadmin( \{\n[ \t]*rewrite \^/\* /phpMyAdmin last;\n[ \t]*\}\n)[ \t]*location ~ \^/pma \{\n[ \t]*rewrite \^/\* /phpMyAdmin last;\n[ \t]*\}\n"),
+     r"\1^/(?:phpmyadmin|pma)\2"),
+)
+
+# Target RewriteRule yang tetap aman: "-", front controller PHP (index.php WordPress), berkas PHP inti WP, cache halaman
+# (Cache Enabler/WP Rocket/Supercache/SpeedyCache: hanya menyajikan HTML yang ADA), versi .webp/.avif dari gambar yang ADA.
+AMAN = re.compile(r"^(?:-|(?:\./|/)?index\.php.*|/?wp-(?:login|signup|activate|cron)\.php.*|.*/cache/.*|.*\.(?:webp|avif))$", re.I)
+
+
+def catat(pesan):
+    baris = f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{pesan}"
+    print(baris)
+    try:
+        with open(LOG, "a") as f:
+            f.write(baris + "\n")
+    except OSError:
+        pass
+
+
+def perlu_lewati(htaccess):
+    """True bila ada RewriteRule internal yang memetakan potongan URL ($n) ke jalur lain (bukan cache/index.php)."""
+    for l in htaccess.splitlines():
+        t = l.split("#", 1)[0].split()
+        if len(t) < 3 or t[0].lower() != "rewriterule":
+            continue
+        flag = t[3].upper() if len(t) > 3 else ""
+        if re.search(r"\[(?:[^\]]*,)?\s*(?:R|F|G|FORBIDDEN|GONE|REDIRECT)\b", flag):
+            continue
+        target = t[2].strip('"')
+        if target.startswith(("http://", "https://")) or AMAN.match(target):
+            continue
+        # hanya yang memetakan potongan URL ($1) ke jalur lain: public/$1, /wp-includes/$2, ms-files.php?file=$1
+        if re.search(r"\$\d", target):
+            return True
+    return False
+
+
+def docroot_host():
+    """server_name -> root dari vhost nginx DirectAdmin."""
+    hasil = {}
+    for f in glob.glob("/usr/local/directadmin/data/users/*/nginx.conf"):
+        nama = []
+        try:
+            for l in open(f, errors="replace"):
+                l = l.strip()
+                if l.startswith("server_name "):
+                    nama = l[12:].rstrip(";").split()
+                elif l.startswith("root ") and nama:
+                    r = l[5:].rstrip(";").strip().strip('"')
+                    for n in nama:
+                        hasil.setdefault(n.lower(), r)
+                    nama = []
+        except OSError:
+            pass
+    return hasil
+
+
+def tak_terjangkau(roots, user="nginx"):
+    """Docroot yang ADA tapi tidak bisa dilalui worker nginx: -e selalu gagal di sana, jadi semua asetnya akan 404."""
+    try:
+        pw = pwd.getpwnam(user)
+    except KeyError:
+        return set()
+    baca, tulis = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # anak: turun ke user worker nginx lalu cek
+        try:
+            os.close(baca)
+            os.setgroups(os.getgrouplist(user, pw.pw_gid))
+            os.setgid(pw.pw_gid)
+            os.setuid(pw.pw_uid)
+            gagal = [r for r in roots if not os.access(r, os.X_OK)]
+            os.write(tulis, json.dumps(gagal).encode())
+        finally:
+            os._exit(0)
+    os.close(tulis)
+    data = b""
+    while True:
+        k = os.read(baca, 65536)
+        if not k:
+            break
+        data += k
+    os.close(baca)
+    os.waitpid(pid, 0)
+    # yang tak terlihat worker tapi memang tidak ada (subdomain lama) tidak perlu dikecualikan
+    return {r for r in json.loads(data or b"[]") if os.path.isdir(r)}
+
+
+def tulis(p, isi):
+    """Tulis atomik bila beda; True bila berubah."""
+    try:
+        if open(p).read() == isi:
+            return False
+    except OSError:
+        pass
+    with open(p + ".tmp", "w") as f:
+        f.write(isi)
+    os.chmod(p + ".tmp", 0o644)
+    os.replace(p + ".tmp", p)
+    return True
+
+
+def pastikan_include():
+    ditambah = []
+    for p, baris in SISIP:
+        try:
+            isi = open(p).read()
+        except OSError:
+            continue
+        if baris.strip().split("#")[0].strip() in isi:
+            continue
+        tulis(p, baris + isi)
+        ditambah.append(p)
+    return ditambah
+
+
+def diet(isi):
+    """webapps*.conf tanpa `if` IPv6 per location & dengan location pma tergabung; teks lain tidak disentuh."""
+    for pola, ganti in DIET:
+        isi = pola.sub(ganti, isi)
+    return isi
+
+
+def diet_webapps(berkas=WEBAPPS):
+    diubah = []
+    for p in berkas:
+        try:
+            isi = open(p).read()
+        except OSError:
+            continue
+        if tulis(p, diet(isi)):
+            diubah.append(p)
+    return diubah
+
+
+def jalankan(kering=False):
+    root = docroot_host()
+    cache, lewati = {}, set()
+    for host, r in root.items():
+        if r not in cache:
+            try:
+                cache[r] = perlu_lewati(open(os.path.join(r, ".htaccess"), errors="replace").read())
+            except OSError:
+                cache[r] = False
+        if cache[r]:
+            lewati.add(host)
+    tutup = tak_terjangkau(sorted(set(root.values())))
+    lewati |= {h for h, r in root.items() if r in tutup}
+    if kering:
+        for h in sorted(lewati):
+            print(h, root[h])
+        print(f"{len(lewati)} host dikecualikan dari {len(root)}")
+        return
+    os.makedirs(V, mode=0o755, exist_ok=True)
+    if not os.path.exists(PETA_MANUAL):
+        tulis(PETA_MANUAL, "# host 1;  — pengecualian manual statis-404 (tidak disentuh skrip)\n")
+    # host dari .htaccess: hanya karakter nama domain (aman ditulis ke konfigurasi nginx)
+    baris = "".join(f"{h} 1;\n" for h in sorted(lewati) if re.fullmatch(r"[a-z0-9.-]+", h))
+    ubah = [n for n, p, isi in (("snippet", SNIPPET, ISI_SNIPPET), ("http", HTTP, ISI_HTTP), ("map", PETA, baris)) if tulis(p, isi)]
+    ditambah = pastikan_include() + diet_webapps()
+    if ubah or ditambah:
+        r = subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, text=True, timeout=300)
+        catat(f"UBAH\t{' '.join(ubah + ditambah)}\tlewati={len(lewati)}\treload_rc={r.returncode} {r.stderr.strip()[:200]}")
+
+
+def _uji_mandiri():
+    assert perlu_lewati("RewriteRule ^(.*)$ public/$1 [L]")
+    assert perlu_lewati("RewriteRule ^([_0-9a-zA-Z-]+/)?lib/(.*) /wp-includes/$2 [QSA,L]")
+    asli = ("\tlocation ^~ /roundcube {\n\t\tset $my_server_addr $server_addr;\n\t\tif ($server_addr ~ ^[0-9a-fA-F:]+$) { set $my_server_addr [$server_addr]; }\n"
+            "\t\tproxy_pass https://$my_server_addr:8081;\n\t}\n\tlocation ~ ^/phpmyadmin {\n\t\trewrite ^/* /phpMyAdmin last;\n\t}\n"
+            "\tlocation ~ ^/pma {\n\t\trewrite ^/* /phpMyAdmin last;\n\t}\n\tlocation ~ ^/webmail {\n\t\trewrite ^/* /roundcube last;\n\t}\n")
+    kurus = ("\tlocation ^~ /roundcube {\n\t\tproxy_pass https://$vg_srv_addr:8081;\n\t}\n\tlocation ~ ^/(?:phpmyadmin|pma) {\n\t\trewrite ^/* /phpMyAdmin last;\n\t}\n"
+             "\tlocation ~ ^/webmail {\n\t\trewrite ^/* /roundcube last;\n\t}\n")
+    assert diet(asli) == kurus and diet(kurus) == kurus and diet(asli.replace("https", "http").replace("8081", "8080")) == kurus.replace("https", "http").replace("8081", "8080")
+    assert not perlu_lewati("RewriteRule . /index.php [L]\nRewriteRule ^index\\.php$ - [L]")
+    assert not perlu_lewati("RewriteRule ^(.*)$ https://%{HTTP_HOST}/$1 [R=301,L]")
+    assert not perlu_lewati("RewriteRule cache/ls/debug/.*\\.log$ - [F,L]\nRewriteRule ^x$ /y [NC,R=302]")
+    assert not perlu_lewati("# RewriteRule ^(.*)$ public/$1\nRewriteRule ^wp-admin$ /wp-login.php [L]")
+    assert not perlu_lewati("RewriteRule ^lama\\.html$ /baru [F]")
+    assert perlu_lewati("RewriteRule ^files/(.+) wp-includes/ms-files.php?file=$1 [L]")
+    assert not perlu_lewati("RewriteRule ^(.+)\\.(jpe?g|png|gif)$ $1.webp [T=image/webp,L]")
+    assert not perlu_lewati('RewriteRule ^(.*) "/wp-content/cache/supercache/%{SERVER_NAME}/$1/index.html" [L]')
+    assert not perlu_lewati("RewriteRule ^ wp-content/cache/cache-enabler/a.com%{REQUEST_URI}https-index.html [L]")
+    assert not perlu_lewati("RewriteRule ^(.*)$ ./index.php?$1 [L,QSA]")
+    assert not perlu_lewati("RewriteRule ^ server.php [L]")
+    print("uji mandiri OK")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--uji-mandiri"]:
+        _uji_mandiri()
+    else:
+        jalankan(kering="--kering" in a)

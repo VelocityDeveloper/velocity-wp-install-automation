@@ -70,6 +70,7 @@ def r(pola, bendera=re.I):
 # tingkat 'virus' = keyakinan tinggi; 'curiga' = perlu dilihat manusia (bisa positif palsu).
 RE_EVAL_DEKODE = r(r'\b(?:eval|assert)\s*\(\s*(?:@\s*)?(?:base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|hex2bin|rawurldecode|convert_uudecode)\s*\(')
 RE_EVAL_INPUT = r(r'\b(?:eval|assert|system|passthru|shell_exec|popen|proc_open|create_function)\s*\(\s*(?:@\s*)?(?:stripslashes\s*\(\s*|base64_decode\s*\(\s*|urldecode\s*\(\s*|trim\s*\(\s*)?\$_(?:POST|GET|REQUEST|COOKIE|SERVER\s*\[\s*[\'"]HTTP_)')
+RE_MAILER = r(r'leafmailer\.pw|\$leaf\[\s*[\'"]version[\'"]\s*\]|Leaf\s+PHPMailer|Owl\s+PHPMailer|alexusMailer|xLeet\s*PHPMailer', 0)
 RE_SHELL = r(r'FilesMan|b374k|c99shell|r57shell|IndoXploit|AnonymousFox|ALFA_DATA|\bWSOsetcookie\b|FoxAuto|0x1949|Mini\s*Shell\s*\d|BlackDragon|PHP\s+File\s+manager\s+ver\b|<title>\s*Gecko\s*\[', 0)
 RE_EKSEKUSI = r(r'\b(?:system|shell_exec|passthru|proc_open|popen|exec|eval|move_uploaded_file)\s*\(')
 RE_SUPERGLOBAL = r(r'\$_(?:POST|GET|REQUEST|FILES|COOKIE)\b')
@@ -93,6 +94,27 @@ RE_PERF_HELPER = r(r'\bwpm_(?:ens_admin|h_sql|h_count|h_user)_[0-9a-f]{8}\b|defi
 RE_WPENGINE_KIT = r(r'\bwlcms_wp_[a-z]+_\d+_(?:src|ok|mark|ajax|ping|out)\b|<<<\s*[\'"]?_B64_[0-9A-F]{4,8}\b', 0)
 # Umum: plugin membuang dirinya sendiri dari daftar Plugins (filter all_plugins + unset plugin_basename(__FILE__))
 RE_SEMBUNYI_DIRI = r(r'[\'"]all_plugins[\'"][^;]{0,300}?unset\s*\(\s*\$\w+\s*\[\s*plugin_basename\s*\(\s*__FILE__\s*\)')
+# Sisa wp-helper-dc8235 "Page Speed Monitor" (kabarkulonprogo.com sanke 16 Nov 2026), ditulis ke mu-plugins/vd-inti-bersama.php
+# + functions.php semua tema dengan mtime dipalsukan: `// ea_mu`/`_ea_al` ?al=true → login admin pertama tanpa sandi, dan
+# `// ea_inj` wp_pf_<hex8> mencetak JS XOR `<!-- _ea_v -->` (EtherHiding) untuk pengunjung non-editor.
+RE_LOGIN_GET = r(r'get_users\s*\(\s*(?:\[|array\s*\()[^;]{0,160}?administrator[^;]{0,160}?\)\s*;[\s\S]{0,400}?'
+                 r'wp_set_auth_cookie\s*\(\s*\$\w+\s*\[\s*0\s*\]')
+RE_EA_INJ = r(r'<!--\s*_ea_v\s*-->|//\s*_?ea_(?:inj|mu|al)\b|fromCharCode\s*\(\s*_d\.charCodeAt\s*\(\s*_i\s*\)\s*\^\s*_k\.charCodeAt', 0)
+# Spam SEO jarak jauh: URL disamarkan base64 ("aHR0c" = http) lalu isinya diambil dan di-echo ke halaman
+# (radarjokotingkir.com Kiya, functions.php tema velocity sejak 23 Agu 2025: wp_footer → kmaa26.com/content.txt;
+# domain di-sinkhole DNS → tiap halaman tertahan ±71 dtk)
+RE_B64_URL = r(r'base64_decode\s*\(\s*[\'"]aHR0c[A-Za-z0-9+/=]{8,}[\'"]\s*\)', 0)
+RE_ECHO_JAUH = r(r'echo\s+(?:@\s*)?(?:wp_remote_retrieve_body|file_get_contents|curl_exec)\s*\(|'
+                 r'(?:wp_remote_get|file_get_contents|curl_exec)\s*\([\s\S]{0,300}?echo\s+(?:wp_remote_retrieve_body\s*\(|\$\w+\s*;)')
+
+
+def spam_jauh_b64(teks, path):
+    for m in RE_B64_URL.finditer(teks):
+        if RE_ECHO_JAUH.search(teks[m.start():m.start() + 700]):
+            return potong(teks, m, 120)
+    return None
+
+
 RE_SKRIP_PECAH = r(r'[\'"]<scr[\'"]\s*\.\s*[\'"]ipt')  # '<scr' . 'ipt>': lolos pencarian "<script" sederhana
 # KodExplorer (file manager web, login bawaan admin/admin) ditanam di .well-known/acme-challenge/security/class (attelect, Apr 2025)
 RE_KODEXPLORER = r(r'define\s*\(\s*[\'"]KOD_(?:VERSION|SESSION)[\'"]|KodExplorer|kodcloud\.com')
@@ -285,6 +307,11 @@ def hex_samar(teks, path):
         return None
     n = len(RE_HEX.findall(teks))
     return '%d escape \\x (kode disamarkan)' % n if n >= 400 and len(teks) < 400000 else None
+
+
+def login_get(teks, path):
+    m = RE_LOGIN_GET.search(teks)
+    return potong(teks, m) if m and RE_INPUT.search(teks) else None
 
 
 def auth_paksa(teks, path):
@@ -922,9 +949,13 @@ TANDA = [
     ('VD.PHP.PetaEval', 'Payload dipecah $__map[kN] lalu di-eval', 'virus', 'php', peta_eval, (b'$__map',)),
     ('VD.Webshell.StrSplit', 'Nama fungsi berkas dirakit str_split (file manager samaran)', 'virus', 'php', cari(RE_STR_SPLIT), (b'str_split',)),
     ('VD.PHP.ArrayBase64', 'Payload base64 dipecah dalam array + eval', 'virus', 'php', array_b64, (b'eval', b'assert', b'create_function')),
+    ('VD.Mailer.Spam', 'Mailer massal mandiri (Leaf/Owl/xLeet PHPMailer) untuk kirim spam', 'virus', 'php', cari(RE_MAILER), (b'mailer',)),
+    ('VD.Spam.JauhB64', 'Spam SEO: isi URL tersamar base64 diambil lalu dicetak ke halaman', 'virus', 'php', spam_jauh_b64, (b'ahr0c',)),
     ('VD.Backlink.Rot13', 'Backlink tersembunyi str_rot13', 'virus', 'php', cari(RE_ROT13_URL), (b'str_rot13',)),
     ('VD.PHP.RantaiChr', 'Rantai chr() (webshell disamarkan)', 'virus', 'php', rantai_chr, (b'chr(',)),
     ('VD.WP.LoginPaksa', 'Login admin paksa via wp-load', 'virus', 'php', auth_paksa, (b'wp_set_auth_cookie',)),
+    ('VD.WP.LoginGet', 'Pintu belakang: parameter URL login sebagai admin pertama tanpa sandi', 'virus', 'php', login_get, (b'wp_set_auth_cookie',)),
+    ('VD.WP.EaInj', 'Injeksi JS _ea_v / ea_inj (EtherHiding, sisa wp-helper)', 'virus', 'php', cari(RE_EA_INJ), (b'_ea_', b'ea_inj', b'ea_mu', b'fromcharcode')),
     ('VD.Htaccess.Handler', 'Gambar/teks dieksekusi sebagai PHP', 'virus', {'htaccess'}, cari(RE_HANDLER), (b'php',)),
     ('VD.PHP.DalamGambar', 'Kode PHP di berkas gambar', 'virus', GAMBAR, php_dalam_gambar, (b'<?php', b'eval', b'base64_decode', b'<script')),
     ('VD.WP.IndexTakStandar', 'index.php WordPress diubah', 'virus', {'php'}, index_wp, None),
@@ -1147,14 +1178,22 @@ def sql_massal(p, status="'publish','future','draft','pending','private'"):
 
 
 def sql_ioc(p):
-    return (("SELECT 'opsi', option_name, LEFT(option_value, 200) FROM `%soptions` WHERE option_name IN "
+    # active_plugins: cuplikan = entri hantu saja; LEFT 200 memotongnya bila di urutan akhir → AI menilai positif palsu
+    # (pahlevi-tour.com Kiya 16 Nov: 7 plugin, wp-locale-perf di indeks 6 tak terlihat di dasbor maupun AI)
+    return (("SELECT 'opsi', option_name, IF(option_name = 'active_plugins', CONCAT('plugin hantu di active_plugins: ', "
+            "CONCAT_WS(' + ', IF(option_value LIKE '%%wp-locale-perf/%%', 'wp-locale-perf', NULL), "
+            "IF(option_value LIKE '%%widget-compat-helper/%%', 'widget-compat-helper', NULL), "
+            "IF(option_value LIKE '%%wp-cachepress%%', 'wp-cachepress', NULL))), LEFT(option_value, 200)) "
+            "FROM `%soptions` WHERE option_name IN "
             "('wp_user_scopes_crc32','_wp_user_scopes_crc32','wp_locale_cache_bootstrap','_wp_locale_cache_bootstrap',"
             "'ah_purge_hack_admins_report') OR (option_name = 'cron' AND option_value LIKE '%%wp_locale_cache_reconcile%%') "
             # Peta penanaman ulang (wp_secure_backup_seed_targets, wp_plugin_helper_seed_targets): JSON seeders/wires
             "OR (option_name LIKE '%%\\_seed\\_targets' AND option_value LIKE '%%\"seeders\"%%') "
+            # Opsi slot spam wp-cachepress (saenggah/khankimi Kiya 17 Nov: slots berisi link "not on GamStop", bot_only=1)
+            "OR option_name LIKE 'wp\\_cachepress\\_%%' "
             # Sisa sesudah opsi utama dihapus (platmerah.net 14 Nov): entri plugin hantu + pecahan payload _<hex20>
             "OR (option_name = 'active_plugins' AND (option_value LIKE '%%wp-locale-perf/%%' "
-            "OR option_value LIKE '%%widget-compat-helper/%%')) "
+            "OR option_value LIKE '%%widget-compat-helper/%%' OR option_value LIKE '%%wp-cachepress%%')) "
             "UNION ALL SELECT 'opsi', 'pecahan_hex20', LEFT(CONCAT(COUNT(*), ' pecahan: ', "
             "GROUP_CONCAT(option_name ORDER BY option_name SEPARATOR ' ')), 200) FROM `%soptions` WHERE " + LC_SISA +
             " HAVING COUNT(*) >= 3 "
@@ -1881,7 +1920,7 @@ BERSIH = '/root/velocity-bersih'
 # PintuBelakangMU: dropper "Elementor Classic Editor" (achsanatours 29 Okt) menyalin diri plugins/ → mu-plugins/,
 # keduanya harus dikarantina sekali jalan agar tidak saling memulihkan
 PLUGIN_SAMARAN = {'VD.WP.PluginPalsu', 'VD.WP.LinkHelper', 'VD.WP.LoginPaksa', 'VD.Webshell.Nama', 'VD.PHP.EvalInput',
-                  'VD.WP.PintuBelakangMU', 'VD.WP.WpEngineKit', 'VD.WP.SembunyiSkrip'}
+                  'VD.WP.PintuBelakangMU', 'VD.WP.WpEngineKit', 'VD.WP.SembunyiSkrip', 'VD.WP.PerfHelper'}
 KUNCI_SALT = ('AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT')
 
 
@@ -1943,7 +1982,9 @@ def ganti_salt(wpc):
 # Sisa kampanye wp-locale-perf (VD.DB.LocaleCache), sama dengan bersih_lc2.sh yang dipakai manual 26-30 Okt.
 LC_OPSI = ("option_name REGEXP '^_?wp_user_scopes_crc32(_b|_c)?$|^_?wp_locale_cache_bootstrap$|^ah_purge_hack_admins_report$"
            "|^wp_plugin_helper_seed_targets$|^wp_plugin_helper_slots$' "
-           "OR (option_name LIKE '%\\_seed\\_targets' AND option_value LIKE '%\"seeders\"%')")
+           "OR (option_name LIKE '%\\_seed\\_targets' AND option_value LIKE '%\"seeders\"%') "
+           # wp-cachepress-new-v13/14/15 (Kiya 17 Nov): slot spam judi + bot_only; nama khas, tak dipakai plugin sah
+           "OR option_name LIKE 'wp\\_cachepress\\_%'")
 # Pecahan payload bernama acak: hanya dihapus bila opsi utama kampanye ada, agar opsi sah berpola sama tidak ikut
 LC_ACAK = "option_name REGEXP '^_[0-9a-f]{20}$'"
 RE_LC_UTAMA = re.compile(rb'^_?(wp_user_scopes_crc32|wp_locale_cache_bootstrap)')
@@ -1953,7 +1994,7 @@ RE_LC_CACHE = re.compile(r'^\.[0-9a-f]{16}\.cache$')
 PHP_LC = (
     '$v=@unserialize(stream_get_contents(STDIN),["allowed_classes"=>false]);if(!is_array($v))exit(3);$m=$argv[1];'
     'if($m==="cron"){foreach($v as $t=>$h){if(is_array($h)){unset($v[$t]["wp_locale_cache_reconcile"]);if(!$v[$t])unset($v[$t]);}}}'
-    'elseif($m==="plugin"){$v=array_values(array_filter($v,function($p){return !preg_match("#^(wp-locale-perf|widget-compat-helper)/#",(string)$p);}));}'
+    'elseif($m==="plugin"){$v=array_values(array_filter($v,function($p){return !preg_match("#^(wp-locale-perf|widget-compat-helper|wp-cachepress[a-z0-9.-]*)/#",(string)$p);}));}'
     'elseif($m==="role"){unset($v["internal_cache_sync"]);}else{exit(4);}echo serialize($v);')
 
 
@@ -2006,7 +2047,8 @@ def bersihkan_lc(k, pr, akar, h, oleh, lap):
     if lc_ubah_opsi(k, pr, 'cron', 'cron', "option_value LIKE '%wp_locale_cache_reconcile%'"):
         h['hapus'].append('cron')
     h['plugin'] = lc_ubah_opsi(k, pr, 'active_plugins', 'plugin',
-                               "option_value LIKE '%wp-locale-perf/%' OR option_value LIKE '%widget-compat-helper/%'")
+                               "option_value LIKE '%wp-locale-perf/%' OR option_value LIKE '%widget-compat-helper/%' "
+                               "OR option_value LIKE '%wp-cachepress%'")
     h['user_role'] = [{'id': int(b[0]), 'login': b[1].decode('utf-8', 'replace')} for b in mysql_baris(
         k, "SELECT u.ID, u.user_login FROM `{p}users` u JOIN `{p}usermeta` m ON m.user_id = u.ID "
            "AND m.meta_key = '{p}capabilities' AND m.meta_value LIKE '%internal_cache_sync%'".format(p=pr))]

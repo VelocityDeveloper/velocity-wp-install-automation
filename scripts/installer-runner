@@ -531,6 +531,9 @@ print(re.sub(r"[^A-Za-z0-9_:.-]+", "_", galat).strip("_")[:80])' "/var/lib/veloc
   /usr/bin/python3 "$SCRIPTS/fse-apply" --isi "$MANIFEST" >> "$LOG" 2>&1 || true
   printf '[%s] Redesign: halaman depan, menu lama, cek URL lama\n' "$(date -Is)" >> "$LOG"
   /usr/bin/python3 "$SCRIPTS/redesign" rapikan "$DOMAIN" >> "$LOG" 2>&1 && rapi=0 || rapi=$?
+  # Salinan tanpa logo: logo klien dulu, tidak ada → logo contoh AI sesuai materi (user 2026-11-24).
+  printf '[%s] Redesign: logo\n' "$(date -Is)" >> "$LOG"
+  /usr/bin/python3 "$SCRIPTS/redesign" logo "$DOMAIN" >> "$LOG" 2>&1 || true
   if agen_langsung; then
     printf '[%s] Redesign: desain diambil alih agen Claude\n' "$(date -Is)" >> "$LOG"
     /usr/bin/python3 "$SCRIPTS/desain-claude" --paksa "$MANIFEST" >> "$LOG" 2>&1 || true

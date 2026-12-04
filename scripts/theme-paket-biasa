@@ -290,10 +290,14 @@ def mod_demo(tema):
     return {str(k): str(v) for k, v in mod.items()} if isinstance(mod, dict) else {}
 
 
-def banner_iklan(lebar, tinggi, nama, warna, kontak, tujuan):
-    """Banner "Ruang Iklan" di atas gradasi warna utama; teks menyesuaikan bentuk slot."""
+def banner_iklan(lebar, tinggi, nama, warna, kontak, tujuan, latar=None):
+    """Banner "Ruang Iklan" di atas gradasi warna utama; teks menyesuaikan bentuk slot.
+    latar: gambar AI (user 2026-11-24) dicampur di bawah gradasi; teks tetap ditulis di sini, bukan oleh AI."""
     from PIL import ImageFont
     banner_polos(nama, warna, tujuan, lebar, tinggi)
+    if latar:
+        foto = ImageOps.fit(Image.open(latar).convert('RGB'), (lebar, tinggi), Image.LANCZOS)
+        Image.blend(Image.open(tujuan).convert('RGB'), foto, .4).save(tujuan, quality=86)
     im = Image.open(tujuan).convert('RGB')
     d = ImageDraw.Draw(im)
     def huruf(tebal, besar):
@@ -550,8 +554,11 @@ def foto_contoh(manifest, isi, slot):
         return {}
     try:
         pgf = muat('paket_g_foto', HERE / 'paket-g-foto')
-        ai = pgf.muat_ai(manifest)
-        pilihan = pgf.pilih_foto(slot, isi, pgf.Openverse(), ai)
+        # Hero/tentang/layanan dibuat ChatGPT dulu (user 2026-11-24), sisanya bank foto.
+        pilihan = {} if '--coba' in sys.argv else pgf.pilih_foto_ai(slot, isi)
+        sisa = [s for s in slot if s[0] not in pilihan]
+        if sisa:
+            pilihan.update(pgf.pilih_foto(sisa, isi, pgf.Openverse(), pgf.muat_ai(manifest)))
     except Exception as e:
         print(f'tampilan: foto_contoh_gagal:{type(e).__name__}')
         return {}
@@ -561,6 +568,10 @@ def foto_contoh(manifest, isi, slot):
     for kunci, (r, _) in pilihan.items():
         berkas = folder / f'{kunci}.img'
         try:
+            if r['url'].startswith('ai:'):
+                hasil[kunci] = Path(r['path'])
+                print(f'tampilan: gambar_ai:{kunci}')
+                continue
             pgf.unduh(r['url'], berkas)
             hasil[kunci] = berkas
             print(f"tampilan: foto_contoh:{kunci}: {pgf.judul_foto(r)[:60]}")
@@ -2657,11 +2668,17 @@ def main():
         ukuran |= {i['ukuran'] for daftar in data['widget_demo'].values() for i in daftar if i.get('jenis') == 'iklan'}
         if data['widget_demo']:
             print(f"tampilan: widget_demo={tema} area={','.join(data['widget_demo'])}")
+        # Satu latar AI dipotong untuk semua ukuran slot (user 2026-11-24); None = gradasi polos seperti dulu.
+        latar = None
+        if ukuran:
+            sys.path.insert(0, str(HERE))
+            import gambar_ai as gai  # satu modul dengan paket-g-foto: batas & status mati dihitung bersama
+            latar = gai.buat(gai.prompt_latar_iklan(f"news media, {isi.get('hero_judul') or data['nama']}"))
         for u in sorted(ukuran):
             w, h = (int(x) for x in u.split('x'))
             kunci = f'iklan-{u}'
             # Teks banner: RUANG IKLAN + "Pasang iklan Anda di <domain>", tanpa kontak (user 2026-10-19).
-            aset[kunci] = banner_iklan(w, h, data['domain'], warna_banner, '', kerja / f'{kunci}.jpg')
+            aset[kunci] = banner_iklan(w, h, data['domain'], warna_banner, '', kerja / f'{kunci}.jpg', latar)
             judul[kunci] = f"Ruang iklan {u} {data['nama']}"
             iklan.append(kunci)
         print(f"tampilan: slot_iklan={len(data['berita_iklan'])} ukuran={','.join(sorted(ukuran)) or '-'}")

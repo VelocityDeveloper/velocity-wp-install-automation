@@ -28,31 +28,60 @@ L.append(baris(700, '1xU0-000000aaa-AA <= uji@x.com H=(h) [2.2.2.9] P=esmtpsa A=
 for i in range(5):  # klien asli Prancis + Indonesia: 2 negara, 1 luar → tidak tertandai
     L.append(baris(600 - i, '1xF%d-000000aaa-AA <= asli@x.com H=(pc) [5.5.5.%d] P=esmtpsa A=login:asli@x.com S=1 T="RE: PO 123"' % (i, i)))
     L.append(baris(590 - i, '1xI%d-000000aaa-AA <= asli@x.com H=(pc) [36.1.1.%d] P=esmtpsa A=login:asli@x.com S=1 T="Invoice"' % (i, i)))
-for i in range(25):  # semburan 1 IP luar ≥20/jam → waspada
+for i in range(25):  # semburan 1 IP luar ≥20/jam → bahaya (akun asli maks 11/jam di uji mundur Nov)
     L.append(baris(300 - i, '1xS%d-000000aaa-AA <= sembur@x.com H=(h) [3.3.3.3] P=esmtpsa A=login:sembur@x.com S=1 T="Hi"' % i))
 for ip in ('1.9.9.9', '2.9.9.9', '3.9.9.9'):  # relay Gmail (PTR google) & webmail dilewati
     L.append(baris(200, '1xG0-000000aaa-AA <= gm@x.com H=mail-qk1-f171.google.com (helo) [%s] P=esmtpsa A=login:gm@x.com S=1 T="x"' % ip))
+for i in range(25):  # new Outlook klien: HELO exchangelabs + IP Exchange Online → dilewati; HELO sama dari IP lain → tetap dihitung
+    L.append(baris(250 - i, '1xX%d-000000aaa-AA <= exo@x.com H=(KL1PR01MB4704.apcprd01.prod.exchangelabs.com) [40.99.48.29] P=esmtpsa A=login:exo@x.com S=1 T="Japanese Products"' % i))
+    L.append(baris(250 - i, '1xY%d-000000aaa-AA <= exopalsu@x.com H=(KL1PR01MB4704.apcprd01.prod.exchangelabs.com) [3.3.3.5] P=esmtpsa A=login:exopalsu@x.com S=1 T="Hi"' % i))
+L.append(baris(150, '1xP0-000000aaa-AA <= pancas@x.com H=(h) [2.2.2.7] P=esmtpsa A=login:pancas@x.com S=1 T="SPAMMERS STORE TEST"'))
+L.append(baris(140, '1xK0-000000aaa-AA <= kecuali@x.com H=(h) [5.5.5.9] P=esmtpsa A=login:kecuali@x.com S=1 T="lemlist SMTP Test"'))
+L.append(baris(130, '1xD0-000000aaa-AA <= dua@x.com H=(h) [5.5.5.8] P=esmtpsa A=login:dua@x.com S=1 T="Halo"'))
+L.append(baris(129, '1xD1-000000aaa-AA <= dua@x.com H=(h) [3.3.3.8] P=esmtpsa A=login:dua@x.com S=1 T="Halo"'))
 L.append(baris(100, '1xW0-000000aaa-AA <= web@x.com H=(x.com) [::1] P=esmtpa A=login:web@x.com S=1 T="Invoice"'))
 L.append(baris(30 * 3600, '1xO0-000000aaa-AA <= lama@x.com H=(h) [1.1.1.1] P=esmtpsa A=login:lama@x.com S=1 T="NB1108"'))
 with open(log, 'w') as f:
     f.write('\n'.join(sorted(L)) + '\n')
 
 a.GEO_CSV = geo
+a.TAHAN = os.path.join(d, 'tahan')
+with open(a.TAHAN, 'w') as f:
+    f.write('# komentar\ntertahan@x.com: t=1795900000 kiriman uji\n')
 a.jalan = lambda cmd, *x, **k: (0, '10.0.0.1')  # hostname -I
 a.sandi_diganti = lambda akun: time.time() if akun == 'limit@x.com' else None
 asli_open, asli_ada = open, os.path.exists
 a.os.path.exists = lambda p: True if p == '/var/log/exim/mainlog' else asli_ada(p)
 builtins.open = lambda p, *x, **k: asli_open(log if p == '/var/log/exim/mainlog' else p, *x, **k)
 try:
-    r = a.akun_bobol({'jam': 24})
+    r = a.akun_bobol({'jam': 24, 'kecuali': ['Kecuali@x.com']})
 finally:
     builtins.open, a.os.path.exists = asli_open, asli_ada
 k = {x['akun']: x for x in r['akun']}
-assert set(k) == {'bobol@x.com', 'limit@x.com', 'uji@x.com', 'sembur@x.com'}, sorted(k)
+assert set(k) == {'bobol@x.com', 'limit@x.com', 'uji@x.com', 'sembur@x.com', 'pancas@x.com', 'dua@x.com', 'exopalsu@x.com'}, sorted(k)
 assert k['bobol@x.com']['status'] == 'bahaya' and '3 negara' in k['bobol@x.com']['alasan'], k['bobol@x.com']
 assert k['limit@x.com']['status'] == 'bahaya' and k['limit@x.com']['ditangani'], k['limit@x.com']
 assert k['uji@x.com']['status'] == 'bahaya' and 'biLLY' in k['uji@x.com']['alasan'], k['uji@x.com']
-assert k['sembur@x.com']['status'] == 'waspada' and '25 pesan/jam' in k['sembur@x.com']['alasan'], k['sembur@x.com']
+assert k['pancas@x.com']['status'] == 'bahaya' and k['pancas@x.com']['ip_luar'] == ['2.2.2.7'], k['pancas@x.com']
+assert k['dua@x.com']['status'] == 'waspada' and '2 negara luar' in k['dua@x.com']['alasan'], k['dua@x.com']
+assert r['tahan'] == [{'akun': 'tertahan@x.com', 't': 1795900000, 'alasan': 'kiriman uji', 'sandi_diganti': None}], r['tahan']
+assert k['sembur@x.com']['status'] == 'bahaya' and '25 pesan/jam' in k['sembur@x.com']['alasan'], k['sembur@x.com']
 assert r['akun'][-1]['akun'] == 'limit@x.com'  # yang sudah ditangani paling bawah
 assert a.UJI_RE.match('NB1108') and a.UJI_RE.match('35vegzwzstxc5fsm') and not a.UJI_RE.match('Invoice Oktober 2026')
+for s in ('SMTP 8743134', 'SMTP Test - Credential Verified', 'SMTP Test Mail', 'Valid SMTP', 'SMTP Server All', 'Worked -1',
+          'Hello # 661875940', 'A quick info # 513313378', 'SAMMY_SMTP2SMs', 'Delivering : true 14521448', 'dArlinE #773246767'):
+    assert a.UJI_RE.match(s), s
+for s in ('test', 'TES', 'test outlook mail', 'Tes Email...', 'INV 160- DHOST', 'Invoice #2026-11', 'PO 050-Fortindo',
+          'Reminder Pembayaran Invoice', 'RE: Workload 1-8 November 2026', 'Panggilan Interview'):
+    assert not a.UJI_RE.match(s), s
+
+# tahan_akun / lepas_akun: berkas lsearch ditulis ulang utuh, antrean dibekukan/dilepas lewat tahan_pengirim
+dipanggil = []
+a.tahan_pengirim = lambda p, opsi='-Mf': dipanggil.append((p['pengirim'], opsi)) or {'ok': True, 'jumlah': 2}
+assert a.tahan_akun({'akun': 'Bobol@X.com', 'alasan': 'uji\nbaris'})['ok']
+assert a.tahan_akun({'akun': 'bad akun'})['error'] == 'akun_tidak_sah'
+isi = open(a.TAHAN).read()
+assert 'bobol@x.com: t=' in isi and 'uji baris' in isi and 'tertahan@x.com: t=1795900000' in isi, isi
+assert not a.tahan_akun({'akun': 'tertahan@x.com'}, True)['sudah'] and 'tertahan@x.com' not in open(a.TAHAN).read()
+assert dipanggil == [('bobol@x.com', '-Mf'), ('tertahan@x.com', '-Mt')], dipanggil
 print('ok', [(x['akun'], x['status']) for x in r['akun']])

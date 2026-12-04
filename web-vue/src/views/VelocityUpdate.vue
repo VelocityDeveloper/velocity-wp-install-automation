@@ -52,6 +52,8 @@ const PESAN = {
   isi_kosong: 'Isi kondisi masih kosong.',
   sedang_jalan: 'Claude sedang menilai. Tunggu sampai selesai.',
   tidak_ada: 'Data tidak ditemukan (mungkin baru dihapus).',
+  nilai_tidak_valid: 'Nilai centang tidak valid.',
+  baris_berubah: 'Tabel sudah berubah. Muat ulang halaman lalu coba lagi.',
   sandi_salah: 'Sandi salah.',
   terlalu_banyak_percobaan: 'Terlalu banyak sandi salah. Coba lagi 15 menit lagi.',
   perlu_masuk: 'Sesi berakhir. Masukkan sandi lagi.',
@@ -76,18 +78,37 @@ const hitung = computed(() => {
   for (const u of daftar.value) {
     const arsip = ['selesai', 'dihentikan'].includes(u.status)
     h[arsip ? 'arsip' : u.status]++
-    if (!arsip) h.semua++
+    h.semua++
     if (basi(u)) h.basi++
   }
   return h
 })
-const LABEL_TAB = { semua: 'Aktif', perlu_perhatian: 'Perlu perhatian', berjalan: 'Berjalan', bagus: 'Bagus', arsip: 'Selesai / dihentikan' }
-const URUT = { perlu_perhatian: 0, berjalan: 1, bagus: 2, selesai: 3, dihentikan: 4 }
+const LABEL_TAB = { semua: 'Semua', perlu_perhatian: 'Perlu perhatian', berjalan: 'Berjalan', bagus: 'Bagus', arsip: 'Selesai / dihentikan' }
+const orang = ref('')
+// penanda kartu (checklist): aksi API, kolom di data, label. Filter di bilah saring ikut daftar ini.
+const TANDA = [
+  { aksi: 'toro', kunci: 'dari_toro', label: 'Dari Ms Toro' },
+  { aksi: 'meeting', kunci: 'bahan_meeting', label: 'Bahan meeting' },
+]
+const saringTanda = reactive({ dari_toro: false, bahan_meeting: false })
+// "Adit K dan Afif" = 2 orang; huruf besar/kecil diabaikan (arahan 19 Nov)
+const pecahOrang = (s) => (s || '').split(/\s*(?:\bdan\b|&|,|\/|\+)\s*/i).map((x) => x.trim()).filter(Boolean)
+const daftarOrang = computed(() => {
+  const m = new Map()
+  for (const n of daftar.value.flatMap((u) => pecahOrang(u.divisi))) {
+    const k = n.toLowerCase()
+    if (!m.has(k) || (m.get(k)[0] !== m.get(k)[0].toUpperCase() && n[0] === n[0].toUpperCase())) m.set(k, n)
+  }
+  return [...m.values()].sort((x, y) => x.localeCompare(y, 'id', { sensitivity: 'base' }))
+})
+const cocokOrang = (u) => { const q = orang.value.trim().toLowerCase(); return !q || pecahOrang(u.divisi).some((n) => n.toLowerCase().includes(q)) }
 const tampil = computed(() => daftar.value
-  .filter((u) => tab.value === 'semua' ? !['selesai', 'dihentikan'].includes(u.status)
+  .filter(cocokOrang)
+  .filter((u) => TANDA.every((t) => !saringTanda[t.kunci] || u[t.kunci]))
+  .filter((u) => tab.value === 'semua' ? true
     : tab.value === 'arsip' ? ['selesai', 'dihentikan'].includes(u.status) : u.status === tab.value)
   .slice()
-  .sort((a, b) => (URUT[a.status] - URUT[b.status]) || (b.mulai < a.mulai ? -1 : 1)))
+  .sort((a, b) => (b.dibuat || '').localeCompare(a.dibuat || '') || b.id.localeCompare(a.id, undefined, { numeric: true })))   // terbaru diinput dulu (arahan 19 Nov)
 
 // ---- metrik otomatis ----
 const LABEL_SUMBER = computed(() => Object.fromEntries((data.value?.sumber_tersedia || []).map((s) => [s.kunci, s.label])))
@@ -113,13 +134,15 @@ function urutan(tb) {
   const idx = tb.baris.map((_, n) => n), u = urutTb[tb.judul], v = u && tb.sortir?.[u.k]
   return v ? idx.sort((a, b) => u.turun ? v[b] - v[a] : v[a] - v[b]) : idx
 }
-// scrollbar geser kanan-kiri juga di atas tabel lebar, sinkron dengan scrollbar bawah
+// scrollbar geser kanan-kiri tabel lebar: bilah kembaran di bawah tabel yang menempel di dasar layar
+// (sticky) selama tabel terlihat, sinkron dua arah; bilah asli tabel disembunyikan supaya tidak dobel
 const vGeserAtas = {
   mounted(el) {
     const atas = document.createElement('div')
     atas.className = 'geser-atas'
     atas.appendChild(document.createElement('div'))
-    el.before(atas)
+    el.after(atas)
+    el.classList.add('tanpa-bilah')
     atas.addEventListener('scroll', () => { el.scrollLeft = atas.scrollLeft })
     el.addEventListener('scroll', () => { atas.scrollLeft = el.scrollLeft })
     const ukur = () => { atas.firstChild.style.width = el.scrollWidth + 'px'; atas.hidden = el.scrollWidth <= el.clientWidth + 1 }
@@ -152,6 +175,36 @@ async function aksi(nama, body) {
   }
 }
 
+// Centang langsung tampil (u[kunci] diubah dulu); bila server menolak/gagal, dikembalikan + pesan galat tampil.
+async function centang(u, t, nilai) {
+  galatAksi.value = ''
+  u[t.kunci] = nilai
+  try { await aksi(t.aksi, { id: u.id, nilai }) } catch (e) { u[t.kunci] = !nilai; galatAksi.value = pesanGalat(e) }
+}
+
+// sel tabel yang boleh diisi sendiri (tabel manual dengan "edit"); disimpan ke server per sel
+// acuan = sel penanda identitas baris; server menolak bila nomor baris sudah bergeser (mis. dihapus di tab lain)
+const acuan = (tb, i) => tb.rid ? [tb.rid[i]] : tb.baris[i].filter((_, j) => !tb.edit?.[j] && !tb.turunan?.[j])
+// isian hanya ditimpa bila nilai selnya sendiri berubah: ketikan di sel lain tidak hilang saat data dimuat ulang
+const vNilai = { mounted: (el, b) => { el.value = b.value }, updated: (el, b) => { if (b.value !== b.oldValue) el.value = b.value } }
+async function isiSel(u, sumber, tb, i, j, nilai) {
+  const lama = tb.baris[i][j], tanda = acuan(tb, i)
+  galatAksi.value = ''
+  tb.baris[i][j] = nilai
+  try { await aksi('sel', { id: u.id, sumber, tabel: tb.judul, baris: i, kolom: j, nilai, acuan: tanda }) } catch (e) { tb.baris[i][j] = lama; galatAksi.value = pesanGalat(e) }
+}
+async function hapusBaris(u, sumber, tb, i) {
+  const tanda = acuan(tb, i)
+  if (!await konfirmasi({ judul: 'Hapus baris ini dari tabel?', teks: tb.baris[i].filter(Boolean).slice(0, 4).join(' · '), tombol: 'Hapus', kelas: 'bahaya' })) return
+  galatAksi.value = ''
+  try { await aksi('hapus-baris', { id: u.id, sumber, tabel: tb.judul, baris: i, acuan: tanda }) } catch (e) { galatAksi.value = pesanGalat(e) }
+}
+
+async function tambahBaris(u, sumber, tb) {
+  galatAksi.value = ''
+  try { await aksi('tambah-baris', { id: u.id, sumber, tabel: tb.judul }) } catch (e) { galatAksi.value = pesanGalat(e) }
+}
+
 // ---- dialog update ----
 const KOSONG = { id: '', judul: '', mulai: new Date().toISOString().slice(0, 10), divisi: '', jurnal: '', pantau: '', status: 'berjalan', sumber: [] }
 const fu = reactive({ buka: false, ...KOSONG, proses: false, galat: '' })
@@ -177,6 +230,15 @@ async function simpanUpdate() {
   } finally {
     fu.proses = false
   }
+}
+const editJudul = ref('')
+const vFocus = { mounted: (el) => el.focus() }
+async function ubahCepat(u, ubah, el) {
+  if (el && !ubah.judul) { el.value = u.judul; return }
+  galatAksi.value = ''
+  try {
+    await aksi('ubah', { id: u.id, judul: u.judul, mulai: u.mulai, divisi: u.divisi, jurnal: u.jurnal, pantau: u.pantau, status: u.status, sumber: u.sumber, ...ubah })
+  } catch (e) { galatAksi.value = pesanGalat(e) }
 }
 async function hapusUpdate(u) {
   if (!await konfirmasi({ judul: `Hapus "${u.judul}"?`, teks: `Semua ${u.kondisi.length} catatan kondisinya ikut terhapus. Kalau perubahan ini sudah tidak dipakai, lebih baik ubah statusnya jadi Dihentikan.`, tombol: 'Hapus', kelas: 'bahaya' })) return
@@ -232,10 +294,17 @@ const nilai = computed(() => data.value?.nilai || {})
 const route = useRoute()
 const router = useRouter()
 const pilih = computed(() => daftar.value.find((u) => u.id === route.query.u) || null)
+// Posisi gulir daftar disimpan saat buka detail, dipulihkan sesudah daftar dirender ulang
+// (savedPosition router dipakai sebelum kartu muncul → halaman masih pendek → mentok ke atas)
+let posisiDaftar = null
 function bukaDetail(u) {
-  router.push({ query: { ...route.query, u: u.id } })
-  window.scrollTo({ top: 0 })
+  posisiDaftar = window.scrollY
+  // gulir ke atas SESUDAH push: router baru menyimpan posisi daftar saat navigasi selesai
+  router.push({ query: { ...route.query, u: u.id } }).then(() => window.scrollTo({ top: 0 }))
 }
+watch(pilih, (baru, lama) => {
+  if (!baru && lama && posisiDaftar !== null) window.scrollTo({ top: posisiDaftar })
+}, { flush: 'post' })
 function tutupDetail() {
   if (window.history.state?.back) router.back()
   else { const q = { ...route.query }; delete q.u; router.replace({ query: q }) }
@@ -310,6 +379,9 @@ const sorotKartu = (u) => Object.values(u.metrik || {}).flatMap((m) => m.sorot |
             {{ LABEL_TAB[t] }} <span class="hitung">{{ hitung[t] }}</span>
           </button>
         </div>
+        <input v-model="orang" type="search" list="vu-saring-orang" class="saring-orang" placeholder="Dikerjakan oleh: ketik nama…" aria-label="Filter dikerjakan oleh">
+        <datalist id="vu-saring-orang"><option v-for="o in daftarOrang" :key="o" :value="o" /></datalist>
+        <label v-for="t in TANDA" :key="t.kunci" class="saring-toro"><input v-model="saringTanda[t.kunci]" type="checkbox"> {{ t.label }}</label>
         <span class="redup">
           Angka otomatis: {{ data.pantau_terakhir ? tanggalWaktu(data.pantau_terakhir) : 'belum pernah' }}
           <button type="button" class="tautan" :disabled="proses.pantau" @click="hitungUlang">{{ proses.pantau ? 'menghitung…' : 'hitung ulang' }}</button>
@@ -319,24 +391,32 @@ const sorotKartu = (u) => Object.values(u.metrik || {}).flatMap((m) => m.sorot |
       <p v-if="!tampil.length" class="kartu redup kosong">Tidak ada update di kelompok ini.</p>
 
       <div class="grid-upd">
-        <button v-for="u in tampil" :key="u.id" type="button" class="kartu kartu-upd" :class="`garis-${STATUS[u.status].kelas}`" @click="bukaDetail(u)">
+        <div v-for="u in tampil" :key="u.id" class="kartu kartu-upd" :class="`garis-${STATUS[u.status].kelas}`">
           <span class="ku-label">
             <span class="lencana kode">{{ u.id }}</span>
-            <span class="lencana" :class="STATUS[u.status].kelas">{{ STATUS[u.status].label }}</span>
-            <span v-if="u.divisi" class="lencana abu">{{ u.divisi }}</span>
+            <select class="lencana ku-status" :class="STATUS[u.status].kelas" :value="u.status" aria-label="Status" @click.stop @change="ubahCepat(u, { status: $event.target.value })">
+              <option v-for="(v, k) in STATUS" :key="k" :value="k">{{ v.label }}</option>
+            </select>
+            <label class="ku-oleh-wrap"><span class="redup">Dikerjakan oleh</span>
+            <input class="ku-edit ku-oleh" :value="u.divisi" list="vu-divisi-kartu" maxlength="60" placeholder="Dikerjakan oleh…" aria-label="Dikerjakan oleh" @click.stop @keydown.enter.prevent="$event.target.blur()" @change="ubahCepat(u, { divisi: $event.target.value.trim() })"></label>
+            <label v-for="t in TANDA" :key="t.kunci" class="ku-toro" @click.stop><input type="checkbox" :checked="!!u[t.kunci]" @change="centang(u, t, $event.target.checked)"> {{ t.label }}</label>
           </span>
-          <span class="ku-judul">{{ u.judul }}</span>
+          <span v-if="editJudul !== u.id" class="ku-baris">
+            <a class="ku-judul ku-tautan" href="#" @click.prevent="bukaDetail(u)">{{ u.judul }}</a>
+            <button type="button" class="ku-pensil" title="Ubah judul" aria-label="Ubah judul" @click="editJudul = u.id">✎</button>
+          </span>
+          <input v-else v-focus class="ku-edit ku-judul" :value="u.judul" maxlength="200" aria-label="Judul" @keydown.enter.prevent="$event.target.blur()" @keydown.esc="editJudul = ''" @blur="editJudul = ''" @change="ubahCepat(u, { judul: $event.target.value.trim() }, $event.target)">
           <span class="ku-tgl redup">Mulai {{ tglPendek(u.mulai) }} · hari ke-{{ Math.max(hariSejak(u.mulai) + 1, 1) }}</span>
-          <span class="ku-kondisi" :class="{ redup: !terakhir(u) }">{{ terakhir(u)?.isi || 'Belum ada catatan kondisi.' }}</span>
           <span v-if="sorotKartu(u).length" class="ku-sorot">
             <span v-for="x in sorotKartu(u)" :key="x.label" class="ku-chip" :class="{ buruk: x.buruk, baik: x.baik }">{{ x.label }} <b>{{ fmt(x.nilai) }}</b></span>
           </span>
           <span class="ku-bawah">
             <span v-if="terakhir(u)" class="redup"><span class="oleh" :class="{ claude: terakhir(u).jenis === 'claude' }">{{ terakhir(u).oleh }}</span> · {{ tglPendek(terakhir(u).waktu) }}</span>
             <span v-if="basi(u)" class="ku-basi">belum ada kabar ≥{{ BASI }} hari</span>
-            <span class="ku-buka">Detail →</span>
+            <a class="ku-buka" href="#" @click.prevent="bukaDetail(u)">Detail →</a>
           </span>
-        </button>
+        </div>
+        <datalist id="vu-divisi-kartu"><option v-for="d in DIVISI" :key="d" :value="d" /></datalist>
       </div>
       </template>
 
@@ -353,7 +433,7 @@ const sorotKartu = (u) => Object.values(u.metrik || {}).flatMap((m) => m.sorot |
             <div class="label">
               <span class="lencana kode" title="Nomor update — dipakai di laporan Claude (mis. u-013)">{{ u.id }}</span>
               <span class="lencana" :class="STATUS[u.status].kelas">{{ STATUS[u.status].label }}</span>
-              <span v-if="u.divisi" class="lencana abu">{{ u.divisi }}</span>
+              <span v-if="u.divisi" class="lencana abu">Dikerjakan: {{ u.divisi }}</span>
               <span v-if="u.saran_status && u.saran_status !== u.status" class="saran" :title="'Saran status dari penilaian Claude terakhir'">
                 Claude: {{ STATUS[u.saran_status].label.toLowerCase() }}
               </span>
@@ -468,17 +548,31 @@ const sorotKartu = (u) => Object.values(u.metrik || {}).flatMap((m) => m.sorot |
               <table class="tabel orang" :class="{ berdetail: tb.detail }">
                 <thead><tr><th v-for="(c, j) in tb.kolom" :key="c" :class="{ kanan: tb.kanan?.includes(j), 'bisa-urut': tb.sortir?.[j] }"
                   :aria-sort="urutTb[tb.judul]?.k === j ? (urutTb[tb.judul].turun ? 'descending' : 'ascending') : undefined"
-                  :tabindex="tb.sortir?.[j] ? 0 : undefined" @click="sortir(tb, j)" @keydown.enter="sortir(tb, j)">{{ c }}<span v-if="tb.sortir?.[j]" class="panah">{{ urutTb[tb.judul]?.k === j ? (urutTb[tb.judul].turun ? '▼' : '▲') : '↕' }}</span></th></tr></thead>
+                  :tabindex="tb.sortir?.[j] ? 0 : undefined" @click="sortir(tb, j)" @keydown.enter="sortir(tb, j)">{{ c }}<span v-if="tb.sortir?.[j]" class="panah">{{ urutTb[tb.judul]?.k === j ? (urutTb[tb.judul].turun ? '▼' : '▲') : '↕' }}</span></th><th v-if="tb.hapus" aria-label="Hapus baris"></th></tr></thead>
                 <tbody>
                   <template v-for="i in urutan(tb)" :key="i">
                     <tr :class="{ 'ada-detail': tb.detail?.[i] }">
-                      <td v-for="(c, j) in tb.baris[i]" :key="j" :class="{ kanan: tb.kanan?.includes(j) }">{{ typeof c === 'number' ? angka(c) : c }}</td>
+                      <td v-for="(c, j) in tb.baris[i]" :key="j" :class="{ kanan: tb.kanan?.includes(j) }">
+                        <template v-if="tb.edit?.[j]">
+                          <select v-if="tb.edit[j].startsWith('pilih:')" class="sel-isi" v-nilai="c" :aria-label="tb.kolom[j]" @change="isiSel(u, s, tb, i, j, $event.target.value)">
+                            <option value="">–</option>
+                            <option v-for="o in tb.edit[j].slice(6).split('|')" :key="o" :value="o">{{ o }}</option>
+                          </select>
+                          <textarea v-else-if="tb.edit[j] === 'panjang'" class="sel-isi panjang" v-nilai="c" rows="3" maxlength="1000" :aria-label="tb.kolom[j]"
+                            @keydown.enter.prevent="$event.target.blur()" @change="isiSel(u, s, tb, i, j, $event.target.value.trim())"></textarea>
+                          <input v-else class="sel-isi" :type="tb.edit[j] === 'tanggal' ? 'date' : tb.edit[j] === 'waktu' ? 'datetime-local' : 'text'" v-nilai="tb.edit[j] === 'waktu' ? c.replace(' ', 'T') : c" maxlength="300" :aria-label="tb.kolom[j]"
+                            @keydown.enter.prevent="$event.target.blur()" @change="isiSel(u, s, tb, i, j, $event.target.value.trim().replace('T', ' '))">
+                        </template>
+                        <template v-else>{{ typeof c === 'number' ? angka(c) : c }}</template>
+                      </td>
+                      <td v-if="tb.hapus"><button type="button" class="ikon-tombol bahaya" :aria-label="`Hapus baris ${tb.baris[i].filter(Boolean).slice(0, 3).join(' ') || i + 1}`" title="Hapus baris" @click="hapusBaris(u, s, tb, i)"><Ikon nama="sampah" :ukuran="15" /></button></td>
                     </tr>
-                    <tr v-if="tb.detail?.[i]" class="detail"><td :colspan="tb.kolom.length"><div class="detail-isi">{{ tb.detail[i] }}</div></td></tr>
+                    <tr v-if="tb.detail?.[i]" class="detail"><td :colspan="tb.kolom.length + (tb.hapus ? 1 : 0)"><div class="detail-isi">{{ tb.detail[i] }}</div></td></tr>
                   </template>
                 </tbody>
               </table>
               </div>
+              <button v-if="tb.tambah" type="button" class="tombol garis kecil tambah-baris" @click="tambahBaris(u, s, tb)"><Ikon nama="tambah" :ukuran="15" /> Tambah baris</button>
             </div>
             <div v-if="m.omzet?.length" class="tabel-wadah">
               <table class="tabel orang angka-kanan">
@@ -613,8 +707,8 @@ const sorotKartu = (u) => Object.values(u.metrik || {}).flatMap((m) => m.sorot |
         </label>
         <div class="dua">
           <label class="isian"><span>Mulai berlaku</span><input v-model="fu.mulai" type="date" required></label>
-          <label class="isian"><span>Divisi / tim</span>
-            <input v-model="fu.divisi" list="vu-divisi" maxlength="60" placeholder="Pilih atau ketik">
+          <label class="isian"><span>Dikerjakan oleh</span>
+            <input v-model="fu.divisi" list="vu-divisi" maxlength="60" placeholder="Nama orang atau tim">
             <datalist id="vu-divisi"><option v-for="d in DIVISI" :key="d" :value="d" /></datalist>
           </label>
         </div>
@@ -704,12 +798,27 @@ button.angka:hover, button.angka.aktif { border-color: var(--aksen-terang); }
 .kosong { margin: 0; text-align: center; }
 
 /* Kartu ringkas (grid) */
-.grid-upd { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 320px), 1fr)); gap: 14px; }
+.grid-upd { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; }
 .kartu-upd { display: flex; flex-direction: column; gap: 8px; width: 100%; text-align: left; font: inherit; color: inherit; cursor: pointer; border-left-width: 4px; transition: border-color .15s, transform .15s; }
 .kartu-upd:hover { transform: translateY(-1px); border-top-color: var(--garis-kuat); border-right-color: var(--garis-kuat); border-bottom-color: var(--garis-kuat); }
 .kartu-upd:focus-visible { outline: 2px solid var(--aksen); outline-offset: 2px; }
 .ku-label { display: flex; flex-wrap: wrap; gap: 6px; }
-.ku-judul { font-size: 15.5px; font-weight: 700; line-height: 1.35; color: var(--teks-kuat); }
+.ku-edit { min-height: 0; width: auto; line-height: 1.35; font: inherit; background: transparent; border: 1px solid transparent; border-radius: 8px; padding: 2px 6px; margin: 0 -6px; min-width: 0; color: var(--teks); }
+.ku-edit:hover { border-color: var(--garis-kuat); }
+.ku-edit:focus { outline: 2px solid var(--aksen); background: var(--kartu-2); }
+.ku-status { width: auto; min-height: 0; margin: 0; border: 0; padding: 1px 8px; font: inherit; font-size: 11px; font-weight: 700; vertical-align: 1px; cursor: pointer; }
+.ku-status:focus { box-shadow: 0 0 0 2px var(--aksen); }
+.ku-status option { color: var(--teks); background: var(--panel); }
+.ku-oleh-wrap { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.ku-oleh { margin: 0; font-size: 12px; width: 160px; max-width: 100%; }
+.saring-orang { width: 220px; max-width: 100%; margin: 0; min-height: 0; padding: 6px 10px; font-size: 13px; }
+.ku-baris { display: flex; align-items: baseline; gap: 6px; }
+.ku-tautan { color: var(--teks-kuat); text-decoration: none; }
+.ku-tautan:hover { color: var(--aksen-terang); text-decoration: underline; }
+.ku-pensil { border: 0; background: transparent; color: var(--teks-3); cursor: pointer; padding: 0 4px; font-size: 13px; }
+.ku-pensil:hover { color: var(--aksen-terang); }
+.ku-judul { width: 100%; font-size: 15.5px; font-weight: 700; line-height: 1.35; color: var(--teks-kuat); }
+.ku-oleh::placeholder { color: var(--teks-3); }
 .ku-tgl { font-size: 12px; }
 .ku-kondisi { font-size: 13.5px; line-height: 1.5; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; white-space: pre-line; }
 .ku-sorot { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -775,11 +884,13 @@ button.angka:hover, button.angka.aktif { border-color: var(--aksen-terang); }
 .orang td { padding: 7px 10px; }
 .orang tr.minim td { color: var(--waspada); }
 .orang .kanan { text-align: right; }
+.sel-isi { margin: 0; min-height: 0; padding: 4px 6px; font-size: 13px; width: 100%; min-width: 130px; }
+.sel-isi.panjang { min-width: 260px; line-height: 1.4; resize: vertical; }
+.tambah-baris { margin-top: 8px; }
+.saring-toro, .ku-toro { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; cursor: pointer; white-space: nowrap; }
 .orang th.bisa-urut { cursor: pointer; user-select: none; white-space: nowrap; }
 .orang th.bisa-urut:hover { color: var(--teks); }
 .panah { margin-left: 4px; font-size: 10px; color: var(--teks-3); }
-.geser-atas { overflow-x: auto; overflow-y: hidden; margin: 0 -4px; }
-.geser-atas > div { height: 1px; }
 .berdetail td { white-space: nowrap; }
 .berdetail tr.ada-detail td { border-bottom: 0; padding-bottom: 2px; }
 .berdetail tr.detail td { white-space: normal; padding-top: 0; font-size: 12px; line-height: 1.5; color: var(--teks-3); }
@@ -861,4 +972,18 @@ button.angka:hover, button.angka.aktif { border-color: var(--aksen-terang); }
 }
 .wm-basi { margin-top: 10px; font-size: 13px; }
 .wm-basi summary { cursor: pointer; color: var(--waspada); }
+</style>
+
+<style>
+/* Tidak scoped: .geser-atas dibuat lewat JS (vGeserAtas) tanpa atribut scoped.
+   Bilah geser kanan-kiri (sesudah tabel) menempel di bawah layar selama tabelnya terlihat (sticky dalam pembungkus tabel). */
+.geser-atas { overflow-x: auto; overflow-y: hidden; margin: 0 -4px; position: sticky; bottom: 0; z-index: 2; background: var(--kartu); }
+.geser-atas > div { height: 1px; }
+.tabel-wadah.tanpa-bilah { scrollbar-width: none; }
+.tabel-wadah.tanpa-bilah::-webkit-scrollbar { display: none; }
+/* scrollbar selalu tampil (bukan overlay yang hilang sendiri) */
+.geser-atas, .tabel-wadah { scrollbar-width: auto; scrollbar-color: var(--silang) var(--kartu-2); }
+.geser-atas::-webkit-scrollbar, .tabel-wadah::-webkit-scrollbar { height: 12px; }
+.geser-atas::-webkit-scrollbar-track, .tabel-wadah::-webkit-scrollbar-track { background: var(--kartu-2); border-radius: 6px; }
+.geser-atas::-webkit-scrollbar-thumb, .tabel-wadah::-webkit-scrollbar-thumb { background: var(--silang); border-radius: 6px; }
 </style>

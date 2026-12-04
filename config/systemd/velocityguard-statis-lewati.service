@@ -1,0 +1,9 @@
+[Unit]
+Description=VelocityGuard: daftar host pengecualian statis-404 (dari .htaccess) + jaga include di webapps*.conf
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/velocityguard-statis-lewati
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=600

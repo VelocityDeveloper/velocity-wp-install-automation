@@ -8,6 +8,11 @@ Dijalankan installer-autopilot.timer. Satu putaran:
   2. Kalau tidak ada run berjalan, ambil SATU project "belum diambil" yang lolos
      saringan: klaim -> generate manifest -> dry-run.
 
+Aturan DP (keputusan user 2026-11-23): project DP (order belum lunas, bukan web
+konsep) didahulukan dan harus selesai paling lambat DP_BATAS sejak pertama terlihat
+di antrean CRM; lewat batas -> PM dikabari sekali. Laporan selesai project DP juga
+dikirim ke PM (notify-telegram.py membaca DP_PETA).
+
 Aturan deadline (keputusan user 2026-09-16): hanya project yang deadline-nya
 BELUM terlewat yang diambil, deadline terdekat lebih dulu. Yang sudah lewat
 dibiarkan — itu wilayah manusia, bukan autopilot.
@@ -35,6 +40,10 @@ MODE = os.environ.get('AUTOPILOT_MODE', 'observe').strip().lower()
 STATE = Path('/var/lib/velocity/installer')
 JOURNAL = STATE / 'autopilot.json'
 SUMMARY = STATE / 'autopilot-last.json'
+# {domain: {masuk, telat_dikabari}}: kapan project DP pertama terlihat. Dibaca notify-telegram.py.
+DP_PETA = STATE / 'dp-antrean.json'
+DP_BATAS = datetime.timedelta(hours=3)
+DP_SIMPAN = datetime.timedelta(days=30)
 ON_PROGRESS = Path('/home/On Progress')
 NOTIFY = REPO / 'scripts' / 'notify-telegram.py'
 # Redesign sengaja tidak termasuk: situsnya sudah hidup, dan menimpanya tanpa
@@ -185,6 +194,46 @@ def take(domain, journal):
     return None
 
 
+def catat_dp(rows, journal, reasons_by_domain, active):
+    """Catat waktu masuk project DP 'belum diambil' dan kabari PM sekali bila lewat
+    DP_BATAS belum selesai. Mengembalikan daftar domain yang telat."""
+    peta = read_json(DP_PETA, {})
+    now = utcnow()
+    berubah = False
+    for row in rows:
+        if row.get('dp') and row.get('status') == 'belum diambil' and row['domain'] not in peta:
+            peta[row['domain']] = {'masuk': now.isoformat()}
+            berubah = True
+    per_domain = {r['domain']: r for r in rows}
+    telat = []
+    for domain, info in list(peta.items()):
+        try:
+            masuk = datetime.datetime.fromisoformat(info.get('masuk') or '')
+        except ValueError:
+            masuk = now
+        if now - masuk > DP_SIMPAN:
+            del peta[domain]
+            berubah = True
+            continue
+        phase = (journal.get(domain) or {}).get('phase')
+        row = per_domain.get(domain)
+        # Selesai, dipegang webmaster, atau sudah keluar antrean CRM = bukan urusan alarm lagi.
+        beres = (phase == 'done' or row is None
+                 or row.get('status') in ('SUCCESS', 'dikerjakan webmaster'))
+        if beres or info.get('telat_dikabari') or now - masuk <= DP_BATAS:
+            continue
+        alasan = (reasons_by_domain.get(domain) or (journal.get(domain) or {}).get('reason')
+                  or phase or 'belum_diambil_autopilot')
+        telat.append({'domain': domain, 'alasan': alasan})
+        if active:
+            notify(domain, 'DP_TELAT', str(alasan))
+            info['telat_dikabari'] = now.isoformat()
+            berubah = True
+    if berubah and active:
+        write_json(DP_PETA, peta)
+    return telat
+
+
 def main():
     if MODE not in ('observe', 'active'):
         print(json.dumps({'event': 'autopilot_mode_tidak_dikenal', 'mode': MODE}), flush=True)
@@ -208,6 +257,8 @@ def main():
         return 1
     rows = data.get('domains') or []
     laravel = {r['domain'] for r in rows if r.get('laravel')}
+    # Project DP tanpa akun DA dialihkan ke staging saat dry-run: cek ulang langsung, jangan tunggu 30 mnt.
+    dp = {r['domain'] for r in rows if r.get('dp')}
 
     # 1) Lanjutkan domain yang sedang dipegang autopilot.
     for domain, entry in list(journal.items()):
@@ -231,7 +282,7 @@ def main():
                 next_check = since = utcnow()
             if utcnow() - since > WAIT_DA_MAX:
                 stop(domain, 'akun_directadmin_tidak_kunjung_dibuat', send=False)
-            elif utcnow() >= next_check:
+            elif utcnow() >= next_check or domain in dp:
                 actions.append({'domain': domain, 'aksi': 'cek_ulang_akun_directadmin'})
                 if active:
                     started = utcnow().isoformat()
@@ -303,6 +354,7 @@ def main():
     busy = (any(e.get('phase') in ACTIVE_PHASES for e in journal.values())
             or any(r.get('status') == 'RUNNING' for r in rows))
     reasons = Counter()
+    reasons_by_domain = {}
     candidates = []
     for row in rows:
         if row.get('status') != 'belum diambil':
@@ -310,9 +362,12 @@ def main():
         reason = skip_reason(row, journal, today)
         if reason:
             reasons[reason] += 1
+            reasons_by_domain[row['domain']] = reason
         else:
             candidates.append(row)
-    candidates.sort(key=lambda r: r.get('deadline') or '9999-12-31')
+    # DP dulu, lalu deadline terdekat.
+    candidates.sort(key=lambda r: (not r.get('dp'), r.get('deadline') or '9999-12-31'))
+    dp_telat = catat_dp(rows, journal, reasons_by_domain, active)
     if candidates and not busy:
         domain = candidates[0]['domain']
         actions.append({'domain': domain, 'aksi': 'ambil_alih_dan_dry_run'})
@@ -328,9 +383,11 @@ def main():
         'mode': MODE,
         'antrean_belum_diambil': sum(reasons.values()) + len(candidates),
         'lolos_saringan': len(candidates),
-        'kandidat': [{'domain': r['domain'], 'deadline': r.get('deadline'), 'paket': r.get('paket')}
+        'kandidat': [{'domain': r['domain'], 'deadline': r.get('deadline'), 'paket': r.get('paket'),
+                      'dp': bool(r.get('dp'))}
                      for r in candidates[:20]],
         'dilewati': dict(reasons),
+        'dp_telat': dp_telat,
         'sibuk': busy,
         'aksi': actions,
     }

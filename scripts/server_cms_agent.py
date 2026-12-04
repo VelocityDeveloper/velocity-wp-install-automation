@@ -240,6 +240,15 @@ def cpguard_jalan():
     return False
 
 
+def subdomain_da(user, domain):
+    """Nama subdomain DirectAdmin domain itu (docroot public_html/<sub>)."""
+    try:
+        with open(os.path.join(DA_USERS, user, 'domains', domain + '.subdomains')) as f:
+            return {b.strip() for b in f if b.strip()}
+    except (OSError, IOError):
+        return set()
+
+
 def inventaris(p):
     mulai = time.time()
     situs = []
@@ -257,12 +266,18 @@ def inventaris(p):
             ph = os.path.join(dom, d, 'public_html')
             if not os.path.isdir(ph) or os.path.islink(ph):
                 continue
+            subd = subdomain_da(user, d)
             for akar in cari_wp(ph, KEDALAMAN):
                 if len(situs) >= MAKS_SITUS:
                     terpotong = True
                     break
                 sub = akar[len(ph):]
-                item = instalasi(akar, user, d, sub)
+                # Folder subdomain DA (public_html/mockup30 = mockup30.domain): alamat situs = subdomain, bukan domain/mockup30
+                seg = sub.split('/')[1] if sub.count('/') >= 1 else ''
+                nama = seg + '.' + d if seg and seg in subd else d
+                item = instalasi(akar, user, nama, sub[len(seg) + 1:] if nama != d else sub)
+                if item and nama != d:
+                    item['induk'] = d
                 if item:
                     if susp:
                         item['suspend'] = True

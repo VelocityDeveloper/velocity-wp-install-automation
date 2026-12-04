@@ -26,6 +26,21 @@ async function muat() {
 }
 onMounted(muat)
 
+// Akun langganan Claude yang didahulukan agen installer (scripts/claude-akun); akun lain jadi cadangan.
+const akunClaude = reactive({ akun: '', oleh: '', waktu: '', teks: '', kelas: '' })
+async function muatAkun() {
+  try { Object.assign(akunClaude, await minta('/api/ai/claude-akun')) }
+  catch (e) { Object.assign(akunClaude, { teks: `Gagal memuat: ${e.message}`, kelas: 'bahaya' }) }
+}
+onMounted(muatAkun)
+async function gantiAkun(akun) {
+  const lama = akunClaude.akun
+  Object.assign(akunClaude, { akun, teks: 'Menyimpan…', kelas: '' })
+  try {
+    Object.assign(akunClaude, await kirim('/api/ai/claude-akun', { akun, oleh: '' }), { teks: `Tersimpan: installer memakai Claude ${akun}.`, kelas: 'baik' })
+  } catch (e) { Object.assign(akunClaude, { akun: lama, teks: `Gagal menyimpan: ${e.message}`, kelas: 'bahaya' }) }
+}
+
 const modelDefault = computed(() => data.models.find((m) => m.is_default) || data.models[0])
 const dipakaiOleh = (m) => data.peran.filter((p) => {
   const pilih = data.pemakaian[p.kunci] || ''
@@ -126,6 +141,18 @@ const rinci = ref(null)
     </header>
 
     <p v-if="galat" class="pesan-status bahaya" role="alert">Gagal memuat dari API: {{ galat }}</p>
+
+    <section class="kartu" aria-labelledby="judul-akun">
+      <div class="kartu-judul"><h2 id="judul-akun">Akun Claude installer</h2></div>
+      <p class="redup">Langganan yang didahulukan agen installer. Akun lain jadi cadangan bila akun ini ≥95% atau kena limit. Berlaku di panggilan agen berikutnya, tanpa restart.</p>
+      <fieldset class="jenis" :disabled="!akunClaude.akun">
+        <legend class="sr-only">Akun utama</legend>
+        <label v-for="a in ['1', '2']" :key="a" class="centang">
+          <input type="radio" name="akun-claude" :value="a" :checked="akunClaude.akun === a" @change="gantiAkun(a)" /> Claude {{ a }}
+        </label>
+      </fieldset>
+      <p class="pesan-status" :class="akunClaude.kelas" aria-live="polite">{{ akunClaude.teks || (akunClaude.waktu ? `Diubah ${akunClaude.oleh || '-'} · ${akunClaude.waktu}` : '') }}</p>
+    </section>
 
     <section class="kartu" aria-labelledby="judul-peran">
       <div class="kartu-judul"><h2 id="judul-peran">Pemakaian per fungsi</h2></div>
@@ -297,5 +324,6 @@ const rinci = ref(null)
 .jenis legend { font-weight: 600; margin-bottom: 6px; }
 .jenis input { width: 18px; height: 18px; flex: none; margin: 0; }
 .kecil-sel { font-size: 12.5px; color: var(--teks-2); min-width: 180px; }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 @media (max-width: 800px) { .peran-baris { grid-template-columns: minmax(0, 1fr); } }
 </style>

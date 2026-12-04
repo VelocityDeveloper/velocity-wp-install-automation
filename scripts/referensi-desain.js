@@ -831,7 +831,9 @@ function ukur(opsi = {}) {
 }
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
+  // Situs yang memblokir IP kantor (itb-ad.ac.id 24 Nov 2026) diukur lewat SOCKS, mis. VELOCITY_UKUR_PROXY=socks5://127.0.0.1:1081 (ssh -D sanke).
+  const proxy = process.env.VELOCITY_UKUR_PROXY ? { server: process.env.VELOCITY_UKUR_PROXY } : undefined;
+  const browser = await chromium.launch({ executablePath: chrome, proxy, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'] });
   // Situs referensi berat tidak boleh menahan installer: batas waktu tumbuh per halaman.
   const berhenti = setTimeout(() => { console.log('referensi:timeout'); process.exit(1); }, 170000 + (tugas.length - 1) * 80000);
   let kode = 1;

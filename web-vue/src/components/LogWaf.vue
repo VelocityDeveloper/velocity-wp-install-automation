@@ -1,3 +1,13 @@
+<script>
+// Urutan & warna lolos validator dataviz (gelap & terang; teal di latar terang dibantu legenda + tabel). Dipakai juga ServerWaf.vue.
+export const KATEGORI_WAF = [
+  { kunci: 'ddos', label: 'Rate limit / DDoS', warna: '#a679e6', kelas: 'ungu' },
+  { kunci: 'eksploit', label: 'Eksploit & probe', warna: '#cc7a33', kelas: 'merah' },
+  { kunci: 'bot', label: 'Bot & crawler', warna: '#5b8cff', kelas: 'biru' },
+  { kunci: 'lain', label: 'Lainnya', warna: '#26a88e', kelas: 'abu' },
+]
+</script>
+
 <script setup>
 // Log WAF (Server > Proteksi): GET /api/servers/firewall/waf?server=<host|semua>&hari=1|7.
 // Sumber: baris "ModSecurity:" di error log LiteSpeed tiap server (aturan cPGuard/Malware.Expert yang dimuat ModSecurity),
@@ -17,13 +27,7 @@ const hari = ref(1)
 const waf = pakaiPolling(() => `/api/servers/firewall/waf?server=${encodeURIComponent(props.server)}&hari=${hari.value}`, 120000)
 watch(() => [props.server, hari.value], () => { waf.data.value = null; waf.memuat.value = true; waf.muatUlang() })
 
-// Urutan & warna lolos validator dataviz (gelap & terang; teal di latar terang dibantu legenda + tabel)
-const KATEGORI = [
-  { kunci: 'ddos', label: 'Rate limit / DDoS', warna: '#a679e6', kelas: 'ungu' },
-  { kunci: 'eksploit', label: 'Eksploit & probe', warna: '#cc7a33', kelas: 'merah' },
-  { kunci: 'bot', label: 'Bot & crawler', warna: '#5b8cff', kelas: 'biru' },
-  { kunci: 'lain', label: 'Lainnya', warna: '#26a88e', kelas: 'abu' },
-]
+const KATEGORI = KATEGORI_WAF
 const infoKat = (k) => KATEGORI.find((x) => x.kunci === k) || KATEGORI[3]
 const KODE = { 429: 'Terlalu banyak (bot)', 403: 'Ditolak', 406: 'Ditolak (rate limit)', deteksi: 'Hanya dicatat' }
 

@@ -8,7 +8,7 @@ import Ikon from '../components/Ikon.vue'
 import GrafikGaris from '../components/GrafikGaris.vue'
 import { minta, pakaiPolling, ukuranBerkas, waktuLalu, angka } from '../api.js'
 import { tabUrl } from '../laravel.js'
-import { jenisServer, pcKantor, pilihServer } from '../jenisServer.js'
+import { jenisServer, bukanHosting, pilihServer } from '../jenisServer.js'
 
 const monitor = pakaiPolling('/api/servers/monitor', 60000)
 const segarkan = ref(false)
@@ -63,11 +63,12 @@ watch(() => terpilih.value?.name, (nama) => {
 // RAM/Swap = teal/oranye, Masuk/Keluar = biru/oranye; grafik satu seri memakai biru, Disk ungu.
 const angkaPendek = (v) => (Math.abs(v) < 10 ? Math.round(v * 10) / 10 : Math.round(v)).toLocaleString('id-ID')
 const persen = (v) => `${Math.round(v)}%`
+const gbTeks = (v) => `${(Math.round(v * 10) / 10).toLocaleString('id-ID')} GB`
 const GRAFIK = [
   { id: 'cpu', judul: 'CPU', seri: [{ kunci: 'cpu', label: 'CPU', warna: '#5b8cff' }], format: persen, persen: true },
   { id: 'suhu', judul: 'Suhu CPU', ket: 'inti terpanas · garis putus = batas panas', seri: [{ kunci: 'suhu', label: 'Suhu', warna: '#cc7a33' }], format: (v) => `${Math.round(v)}°C`, ruang: 80, acuanSuhu: true, sejak: '17 Okt' },
   { id: 'load', judul: 'Load average', ket: 'rata 1 menit · garis putus = jumlah core', seri: [{ kunci: 'load', label: 'Load', warna: '#5b8cff' }], format: angkaPendek, acuanCore: true },
-  { id: 'mem', judul: 'Memori', seri: [{ kunci: 'ram', label: 'RAM', warna: '#26a88e' }, { kunci: 'swap', label: 'Swap', warna: '#cc7a33' }], format: persen, persen: true },
+  { id: 'mem', judul: 'Memori', ket: 'GB terpakai · puncak sumbu = total RAM', seri: [{ kunci: 'ram', label: 'RAM', warna: '#26a88e' }, { kunci: 'swap', label: 'Swap', warna: '#cc7a33' }], format: gbTeks, sumbu: (v) => `${Math.round(v)} GB`, gb: true, ruang: 88 },
   { id: 'net', judul: 'Web traffic', ket: 'Mbps · kartu jaringan utama', sumbu: angkaPendek, seri: [{ kunci: 'net_in', label: 'Masuk', warna: '#5b8cff' }, { kunci: 'net_out', label: 'Keluar', warna: '#cc7a33' }], format: (v) => `${angkaPendek(v)} Mbps`, ruang: 108 },
   { id: 'req', judul: 'Request per detik', ket: 'LiteSpeed', sumbu: angkaPendek, seri: [{ kunci: 'req', label: 'Req', warna: '#5b8cff' }], format: (v) => `${angkaPendek(v)}/s`, ruang: 80 },
   { id: 'conn', judul: 'Koneksi live', ket: 'koneksi HTTP/HTTPS aktif', seri: [{ kunci: 'conn', label: 'Koneksi', warna: '#5b8cff' }], format: angkaPendek, ruang: 88 },
@@ -93,7 +94,14 @@ function grafikServer(host, jenis) {
   const tanpaSensor = sis.suhu == null && !titik.some((q) => q.suhu != null)
   const idr = servers.value.find((s) => s.host === host)?.idrac
   const tanpaIdrac = !idr && !titik.some((q) => q.watt != null)
-  return GRAFIK.filter((gr) => !(GRAFIK_DISEMBUNYIKAN[jenis] || []).includes(gr.id) && !(gr.id === 'suhu' && tanpaSensor) && !(gr.idrac && tanpaIdrac)).map((gr) => {
+  // Riwayat RAM/Swap tersimpan persen → GB memakai total server sekarang.
+  // shortcut: total RAM/swap dianggap tetap; bila RAM server diganti, riwayat lama ikut total baru — catat GB di server-usage-catat bila perlu presisi
+  const keGb = (q, k, tot) => (q[k] == null || !tot ? null : (q[k] * tot) / 100 / 2 ** 30)
+  const titikGb = sis.ram?.total ? titik.map((q) => ({ ...q, ram: keGb(q, 'ram', sis.ram.total), swap: keGb(q, 'swap', sis.swap?.total) })) : null
+  return GRAFIK.filter((gr) => !(GRAFIK_DISEMBUNYIKAN[jenis] || []).includes(gr.id) && !(gr.id === 'suhu' && tanpaSensor) && !(gr.idrac && tanpaIdrac)).map((gr0) => {
+    // total RAM belum terbaca → grafik Memori tetap persen
+    const gr = gr0.gb && !titikGb ? { ...gr0, ket: null, format: persen, sumbu: null, persen: true } : gr0
+    const titik = gr.gb ? titikGb : titikGrafik(host)
     // Seri tanpa data sama sekali (mis. Swap di server tanpa swap) tidak digambar
     const seri = gr.seri.filter((sr) => titik.some((q) => q[sr.kunci] != null))
     const acuan = gr.acuanCore && core ? { nilai: core, label: `${core} core` }
@@ -101,7 +109,7 @@ function grafikServer(host, jenis) {
       : gr.acuanInlet && idr?.inlet_waspada ? { nilai: idr.inlet_waspada, label: `${idr.inlet_waspada}°C` } : null
     const tinggi = Math.max(0, ...seri.map((sr) => puncak(titik, sr.kunci)), acuan?.nilai || 0)
     const satu = (sr) => `sekarang ${gr.format(nilaiAkhir(titik, sr.kunci) ?? 0)} · rata ${gr.format(rata(titik, sr.kunci))} · puncak ${gr.format(puncak(titik, sr.kunci))}`
-    return { ...gr, seri, ada: seri.length > 0, maks: gr.persen ? 100 : maksRapi(tinggi), acuan,
+    return { ...gr, titik, seri, ada: seri.length > 0, maks: gr.persen ? 100 : gr.gb ? Math.ceil(sis.ram.total / 2 ** 30) : maksRapi(tinggi), acuan,
       ringkas: seri.length > 1 ? seri.map((sr) => `${sr.label}: ${satu(sr)}`) : seri.map(satu) }
   })
 }
@@ -127,6 +135,7 @@ const rata = (titik, kunci) => {
 
 // Kelompok layanan: satu kelompok dianggap jalan bila salah satu unitnya aktif (litespeed/lsws, mariadb/mysqld…)
 // pentingPc = jadi penting khusus jenis itu; bukanPentingPc = tidak dialertkan untuk jenis itu (FTP/SSH di PC Backup, 5 Nov)
+// jenis = kelompok hanya tampil di jenis itu (nftables ada tapi tak dipakai di server CSF)
 const KELOMPOK = [
   { label: 'Panel DirectAdmin', unit: ['directadmin'], penting: true },
   { label: 'Web server', unit: ['litespeed', 'lsws', 'httpd', 'nginx'], penting: true },
@@ -149,10 +158,12 @@ const KELOMPOK = [
   { label: 'Imunify', unit: ['imunify360', 'imunify-antivirus'] },
   { label: 'ClamAV', unit: ['clamd'] },
   { label: 'Redis', unit: ['redis'] },
+  { label: 'Incus (VM pelanggan)', unit: ['incus'], pentingPc: ['vps'], jenis: ['vps'] },
+  { label: 'Firewall nftables', unit: ['nftables'], pentingPc: ['vps'], jenis: ['vps'] },
 ]
 function kelompokLayanan(s) {
   const st = Object.fromEntries((s.layanan || []).map((l) => [l.nama, l.status]))
-  return KELOMPOK.filter((k) => k.unit.some((u) => u in st)).map((k) => {
+  return KELOMPOK.filter((k) => (!k.jenis || k.jenis.includes(s.jenis)) && k.unit.some((u) => u in st)).map((k) => {
     const unit = k.unit.filter((u) => u in st)
     const aktif = unit.filter((u) => st[u] === 'active')
     return { ...k, penting: !k.bukanPentingPc?.includes(s.jenis) && (k.penting || !!k.pentingPc?.includes(s.jenis)), unit, aktif: aktif.length > 0, nama_aktif: aktif[0] || unit[0], status: aktif.length ? 'active' : st[unit[0]] }
@@ -213,7 +224,7 @@ function periksa(s) {
   if (s.idrac?.chassis?.intrusion === 'active') tambah('waspada', 'Casing server terbuka', 'iDRAC: Chassis Intrusion aktif')
   const fw = s.firewall
   const backup = s.jenis === 'backup'
-  const pc = pcKantor(s)
+  const pc = bukanHosting(s)
   if (s.jenis === 'lokal') {
     // PC Lokal: dashboard kantor, firewall-nya firewalld (bukan CSF), tanpa DirectAdmin
     if (s.keamanan?.firewalld !== 'running') tambah('waspada', 'Firewall firewalld mati', 'semua port dashboard terbuka di LAN')
@@ -224,6 +235,8 @@ function periksa(s) {
       if (pl.health !== 'ONLINE') tambah('bahaya', `Pool ZFS ${pl.nama} ${pl.health}`, 'cek zpool status, disk bermasalah')
     }
     if (!s.penyimpanan) tambah('bahaya', 'Pool ZFS tidak terbaca', 'zpool list gagal atau pool belum diimpor')
+  } else if (s.jenis === 'vps') {
+    // Node VPS (Incus): firewall nftables (kelompok layanan di atas), tanpa CSF/DirectAdmin
   } else if (!fw) tambah('bahaya', 'Firewall CSF tidak ada', '/etc/csf/csf.conf tidak ditemukan')
   else {
     if (fw.TESTING === '1') tambah('bahaya', 'CSF mode TESTING', 'aturan firewall dihapus otomatis tiap 5 menit')
@@ -324,7 +337,7 @@ const LABEL_MODUL = { baik: 'AKTIF', waspada: 'CEK', bahaya: 'MATI', info: 'INFO
     <header class="kepala-halaman">
       <div>
         <h1>Monitoring Server</h1>
-        <p class="redup">Kesehatan sistem, layanan, firewall, dan keamanan tiap server hosting dan PC kantor (bertag). Dibaca langsung lewat SSH, tanpa cPGuard.</p>
+        <p class="redup">Kesehatan sistem, layanan, firewall, dan keamanan tiap server hosting, PC kantor, dan node VPS (bertag). Dibaca langsung lewat SSH, tanpa cPGuard.</p>
       </div>
       <div class="kepala-aksi">
         <span v-if="monitor.data.value?.diambil" class="redup">Diperbarui {{ waktuLalu(monitor.data.value.diambil) }}</span>
@@ -405,7 +418,7 @@ const LABEL_MODUL = { baik: 'AKTIF', waspada: 'CEK', bahaya: 'MATI', info: 'INFO
                 <div class="grafik-kepala"><b>{{ gr.judul }}</b><span v-if="gr.ket" class="redup">{{ gr.ket }}</span></div>
                 <template v-if="gr.ada">
                   <ul v-if="gr.seri.length > 1" class="legenda"><li v-for="sr in gr.seri" :key="sr.kunci"><span class="kotak" :style="{ background: sr.warna }" /> {{ sr.label }}</li></ul>
-                  <GrafikGaris :titik="titikGrafik(terpilih.host)" :seri="gr.seri" :format-waktu="formatWaktu" :tinggi="170" :maks="gr.maks" :format="gr.format" :acuan="gr.acuan" :ruang-label="gr.ruang || 64" :format-sumbu="gr.sumbu || null" />
+                  <GrafikGaris :titik="gr.titik" :seri="gr.seri" :format-waktu="formatWaktu" :tinggi="170" :maks="gr.maks" :format="gr.format" :acuan="gr.acuan" :ruang-label="gr.ruang || 64" :format-sumbu="gr.sumbu || null" />
                   <small v-for="r in gr.ringkas" :key="r" class="redup ringkas-grafik">{{ r }}</small>
                 </template>
                 <p v-else class="redup kosong">Belum ada data di rentang ini; mulai tercatat sejak {{ gr.sejak || '12 Okt' }}.</p>

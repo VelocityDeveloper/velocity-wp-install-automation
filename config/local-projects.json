@@ -224,6 +224,7 @@
       "nama": "Landing page velocitydeveloper.biz",
       "jenis": "internal",
       "stack": "Astro 7 · Tailwind 4 · Alpine",
+      "server_dev": true,
       "port": 8160,
       "folder": "/home/lp-astro-velocity-biz",
       "layanan": [
@@ -429,6 +430,126 @@
         "web-database-penerbitan-buku-nom-queue"
       ],
       "catatan": "Dibuat installer Laravel 2026-11-16. Update: /root/web-database-penerbitan-buku-nom/deploy-dev.sh"
+    },
+    {
+      "id": "web-kym-toko-buku-qris-cod-serti",
+      "nama": "web KYM: toko buku QRIS/COD + sertifikat otomatis + naskah + pengiriman",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8350,
+      "folder": "/home/web-kym-toko-buku-qris-cod-serti",
+      "layanan": [
+        "web-kym-toko-buku-qris-cod-serti-dev",
+        "web-kym-toko-buku-qris-cod-serti-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-17. Update: /root/web-kym-toko-buku-qris-cod-serti/deploy-dev.sh"
+    },
+    {
+      "id": "velocity-crm",
+      "nama": "Velocity CRM (demo)",
+      "jenis": "internal",
+      "stack": "Laravel 13 · Inertia/Vue",
+      "port": 8197,
+      "url": "/",
+      "folder": "/home/velocity-crm-demo",
+      "layanan": [
+        "velocity-crm-demo"
+      ],
+      "catatan": "CRM produk velocitycybermedia.net. Repo VelocityDeveloper/velocity-crm (kerja di /home/velocity-crm, main). Pasang demo: /home/velocity-crm/deploy/demo/deploy.sh <commit>. Data demo direset tiap 02:17 WIB (velocity-crm-demo-reset.timer). Demo publik di demo.velocitycybermedia.net (tunnel velocitycybermedia-net :8198 → :8197); dash /vcm-demo dialihkan 301.",
+      "produksi": "https://demo.velocitycybermedia.net"
+    },
+    {
+      "id": "website-media-kerja-indonesia-mk",
+      "nama": "website Media Kerja Indonesia (MKI), portal kerja + paket tayang + affiliate",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8360,
+      "folder": "/home/website-media-kerja-indonesia-mk",
+      "layanan": [
+        "website-media-kerja-indonesia-mk-dev",
+        "website-media-kerja-indonesia-mk-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-19. Update: /root/website-media-kerja-indonesia-mk/deploy-dev.sh"
+    },
+    {
+      "id": "landing-page-jual-audio-pdf-6-ba",
+      "nama": "landing page jual audio + PDF 6 batch, order + payment DOKU",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8370,
+      "folder": "/home/landing-page-jual-audio-pdf-6-ba",
+      "layanan": [
+        "landing-page-jual-audio-pdf-6-ba-dev",
+        "landing-page-jual-audio-pdf-6-ba-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-23. Update: /root/landing-page-jual-audio-pdf-6-ba/deploy-dev.sh"
+    },
+    {
+      "id": "dashboard-penulis-penamuda-media",
+      "nama": "Dashboard Penulis Penamuda Media (memberpenulis.penamuda.com)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8390,
+      "folder": "/home/dashboard-penulis-penamuda-media",
+      "layanan": [
+        "dashboard-penulis-penamuda-media-dev",
+        "dashboard-penulis-penamuda-media-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-25. Update: /root/dashboard-penulis-penamuda-media/deploy-dev.sh",
+      "produksi": "https://memberpenulis.penamuda.com"
+    },
+    {
+      "id": "yura-tech",
+      "nama": "website sistem operasional PT Yura (order sampai sertifikat)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8380,
+      "folder": "/home/yura-tech",
+      "layanan": [
+        "yura-tech-dev",
+        "yura-tech-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-26. Update: /root/yura-tech/deploy-dev.sh",
+      "produksi": "https://yura-tech.com"
+    },
+    {
+      "id": "sistem-surat-kendaraan-upload-fa",
+      "nama": "Sistem Surat Kendaraan (upload faktur → surat PDF)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8400,
+      "folder": "/home/sistem-surat-kendaraan-upload-fa",
+      "layanan": [
+        "sistem-surat-kendaraan-upload-fa-dev",
+        "sistem-surat-kendaraan-upload-fa-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-26. Update: /root/sistem-surat-kendaraan-upload-fa/deploy-dev.sh"
+    },
+    {
+      "id": "ruang-aksara-kym-publikasi-karya",
+      "nama": "Ruang Aksara KYM: publikasi karya + poin + hadiah (ruangaksarakym.com)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8410,
+      "folder": "/home/ruang-aksara-kym-publikasi-karya",
+      "layanan": [
+        "ruang-aksara-kym-publikasi-karya-dev",
+        "ruang-aksara-kym-publikasi-karya-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-11-29. Update: /root/ruang-aksara-kym-publikasi-karya/deploy-dev.sh"
+    },
+    {
+      "id": "website-ujian-online-kimia-mgmp",
+      "nama": "Website Ujian Online Kimia MGMP Kimia MA Banyumas Raya",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8420,
+      "folder": "/home/website-ujian-online-kimia-mgmp",
+      "layanan": [
+        "website-ujian-online-kimia-mgmp-dev",
+        "website-ujian-online-kimia-mgmp-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-12-02. Update: /root/website-ujian-online-kimia-mgmp/deploy-dev.sh"
     }
   ]
 }

@@ -532,7 +532,8 @@ def _rencana(data, user, minta):
         inti_rentan = ('core', s['versi']) in rentan
         core = mode if (mode == 'minor' and inti_rentan) or (mode == 'terbaru' and usang) or (mode == 'cek' and (inti_rentan or usang)) else False
         if plugin or tema or core:
-            out.append({'path': s['path'], 'domain': s['domain'], 'sub': s.get('sub') or '', 'plugin': plugin, 'tema': tema, 'core': core})
+            out.append({'path': s['path'], 'domain': s['domain'], 'sub': s.get('sub') or '', 'plugin': plugin, 'tema': tema, 'core': core,
+                        **({'induk': s['induk']} if s.get('induk') else {})})
     return out[:MAKS_PERBAIKI]
 
 

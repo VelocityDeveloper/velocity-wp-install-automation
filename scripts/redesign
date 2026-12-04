@@ -19,11 +19,12 @@ Memindahkan salinan ke live BUKAN bagian alur ini: dicek & ditanyakan ke klien d
 lalu dikerjakan lewat prompt lain. Situs asli tidak pernah ditulis skrip ini.
 
 Pemakaian (butuh WP_INSTALL_SSH_KEY_FILE):
-  redesign siapkan <domain> [--coba] [--lokasi=new|staging] [--ulang]
+  redesign siapkan <domain> [--coba] [--lokasi=new|sub|staging] [--ulang]
                                  dipanggil installer-runner mode redesign bila manifest belum
                                  menunjuk salinan; paket manifest bukan Paket G = berhenti (exit 3)
       --coba    tahap 1, 3, 4 saja (baca), tanpa cadangan & tanpa menulis apa pun
-      --lokasi  paksa lokasi salinan (default: keputusan kuota)
+      --lokasi  paksa lokasi salinan (default: keputusan kuota); sub = subdomain new.<domain>
+                (subdomain dibuat dulu di DirectAdmin, docroot domains/new.<domain>/public_html)
       --ulang   buat ulang salinan walau sudah ada (desain di salinan hilang)
   redesign persiapan <domain> [--coba]
                                  sebelum desain FSE (installer-runner mode redesign): halaman
@@ -31,6 +32,8 @@ Pemakaian (butuh WP_INSTALL_SSH_KEY_FILE):
                                  isi contoh dari konten lama bila belum ada, tanpa_halaman
   redesign rapikan <domain>      sesudah fse-apply --isi: beranda baru jadi halaman depan (gagal
                                  = depan lama dikembalikan), menu lama + submenu, cek URL lama
+  redesign logo <domain>         salinan tanpa logo: logo klien (cari_logo) dulu, tidak ada → logo contoh AI
+                                 sesuai materi (velocity-logo); logo yang sudah ada tidak diubah
   redesign laporan <domain> [--qa=<masalah>]   kirim laporan tahap 7
   redesign status <domain>       cetak status.json
 
@@ -1039,6 +1042,18 @@ def duplikat(domain, info, tempat, cad, ulang=False):
         s = Server(info['server'])
         da_user, docroot = info['da_user'], info['docroot'] + '/new'
         url = info['url'].rstrip('/') + '/new'
+    elif tempat == 'sub':
+        # Subdomain DA new.<domain> (perintah user 2026-11-24, rumahrusticdecoration.com).
+        s = Server(info['server'])
+        da_user = info['da_user']
+        docroot = f'/home/{da_user}/domains/new.{domain}/public_html'
+        url = f'https://new.{domain}'
+        induk = shlex.quote(f'/home/{da_user}/domains/new.{domain}')
+        s.keluar(f'[ -d {induk} ] || install -d -o {da_user} -g {da_user} -m 711 {induk}')
+        # public_html bawaan DA (index.html + cgi-bin kosong) bukan isi orang: dibuang agar salinan bisa dibuat.
+        dq = shlex.quote(docroot)
+        s.keluar(f'[ "$(ls -A {dq} 2>/dev/null | tr \'\\n\' \' \')" = "cgi-bin index.html " ] && '
+                 f'grep -q "placeholder for the subdomain" {dq}/index.html && rmdir {dq}/cgi-bin && rm -f {dq}/index.html && rmdir {dq}; true')
     else:
         s = Server(STAGING)
         da_user = STAGING['da_user']
@@ -1053,7 +1068,7 @@ def duplikat(domain, info, tempat, cad, ulang=False):
     if ada == 'milik' and not ulang:
         raise RuntimeError('salinan_sudah_ada (pakai --ulang untuk membuat ulang; desain di salinan akan hilang)')
     db_lama = st.get('salinan', {}).get('db') if ada == 'milik' else ''
-    akhiran = 'rdsgn' if tempat == 'new' else re.sub(r'[^a-z0-9]', '', domain.split('.')[0])[:10] + '_rd'
+    akhiran = 'rdsgn' if tempat in ('new', 'sub') else re.sub(r'[^a-z0-9]', '', domain.split('.')[0])[:10] + '_rd'
     db = db_lama or _nama_db(s, da_user, akhiran)
     sandi_db = secrets.token_urlsafe(18).replace('-', 'x').replace('_', 'y')
     buang = ' '.join(f'--exclude={shlex.quote(b)}' for b in BUANG_SALIN)
@@ -1061,8 +1076,8 @@ def duplikat(domain, info, tempat, cad, ulang=False):
     # 1. Berkas. new: salin di server itu sendiri; staging: dari cadangan di server installer.
     if ada == 'milik':
         s.keluar(f'rm -rf --one-file-system {q}')
-    if tempat == 'new':
-        s.keluar(f'mkdir {q}\ntar -C {shlex.quote(info["docroot"])} {buang} -cf - . | tar -C {q} -xpf -\n'
+    if tempat in ('new', 'sub'):
+        s.keluar(f'mkdir -p {q}\ntar -C {shlex.quote(info["docroot"])} {buang} -cf - . | tar -C {q} -xpf -\n'
                  f'chown {da_user}:{da_user} {q}\n', timeout=7200)
     elif info['server']['host'] == s.srv['host']:
         s.keluar(f'mkdir {q}\ntar -C {shlex.quote(info["docroot"])} {buang} -cf - . | tar -C {q} -xf -\n'
@@ -1585,7 +1600,7 @@ def siapkan(domain, coba=False, paksa_lokasi='', ulang=False, sumber=None, luar=
     status_tulis(domain, brief={'folder': b['folder'], 'referensi': b['referensi'].get('url', ''),
                                 'paket_tujuan': b['paket_tujuan'], 'gambar': len(b['gambar'])})
     tempat, alasan, rinci = lokasi(domain, info)
-    if paksa_lokasi in ('new', 'staging') and info['jenis'] == 'wp_tertaut':
+    if paksa_lokasi in ('new', 'sub', 'staging') and info['jenis'] == 'wp_tertaut':
         alasan = f'dipaksa ({alasan})'
         tempat = paksa_lokasi
     log(f'lokasi: {tempat} — {alasan} {json.dumps(rinci)}')
@@ -1842,6 +1857,84 @@ def cek_url_lama(inv, asal, tujuan):
     return hidup, mati
 
 
+PHP_LOGO = r'''
+$d = json_decode(base64_decode('__DATA__'), true);
+$hasil = array('ada' => (int) get_theme_mod('custom_logo'));
+if (!empty($d['pasang'])) {
+    set_theme_mod('custom_logo', (int) $d['logo']);
+    update_option('site_logo', (int) $d['logo']);
+    if (!empty($d['ikon']) && !get_option('site_icon')) update_option('site_icon', (int) $d['ikon']);
+    if (!empty($d['contoh'])) update_option('velocity_logo_contoh', (int) $d['logo']);
+    $hasil['logo'] = (int) get_theme_mod('custom_logo');
+}
+echo 'VRD:' . wp_json_encode($hasil) . "\n";
+'''
+
+
+def unggah_media(s, docroot, berkas, judul):
+    """Salin berkas ke server lalu wp media import; kembalikan ID lampiran."""
+    tmp = f'/tmp/velocity-redesign-logo-{secrets.token_hex(4)}{Path(berkas).suffix.lower()}'
+    with open(berkas, 'rb') as f:
+        run = subprocess.run(s.ssh + [f'cat > {shlex.quote(tmp)} && chmod 644 {shlex.quote(tmp)}'], stdin=f,
+                             capture_output=True, timeout=120)
+    if run.returncode:
+        raise RuntimeError('unggah_logo_gagal')
+    q = shlex.quote(docroot)
+    out = s.keluar(f'trap "rm -f {shlex.quote(tmp)}" EXIT\n'
+                   f'{WP} media import {shlex.quote(tmp)} --title={shlex.quote(judul)} --porcelain --path={q}')
+    return int(out.strip().splitlines()[-1])
+
+
+def pasang_logo(domain):
+    """Logo salinan bila belum ada (user 2026-11-24): logo asli klien dari kiriman klien (cari_logo)
+    dulu; tidak ada → logo contoh AI sesuai materi (velocity-logo). Logo yang sudah ada tidak diubah."""
+    s, sal, st = salinan_server(domain)
+    docroot = sal['docroot']
+    if s.php(docroot, php_data(PHP_LOGO, {})).get('ada'):
+        log('logo: salinan sudah punya logo, dibiarkan')
+        return 0
+    sys.path.insert(0, str(Path(__file__).resolve().parent))
+    import cari_logo
+    akar = next((d for d in ON_PROGRESS.iterdir() if d.is_dir() and d.name.lower() == domain), None)
+    logo, sumber = cari_logo.cari(domain, akar) if akar else (None, '')
+    ikon, contoh = None, False
+    if logo:
+        log(f'logo: logo klien dari {sumber}')
+        try:
+            from PIL import Image
+            w, h = Image.open(logo).size
+            ikon = logo if min(w, h) >= 256 and 0.8 <= w / max(h, 1) <= 1.25 else None
+        except Exception:
+            pass
+    else:
+        inv = json.loads((folder(domain) / 'inventaris.json').read_text())
+        warna = inv.get('warna') or []
+        nama = baca_manifest(domain).get('site_title') or inv.get('nama') or domain
+        perintah = [sys.executable, str(Path(__file__).resolve().parent / 'velocity-logo'), domain,
+                    '--nama', nama, '--bidang', inv.get('slogan') or '']
+        for k, w in zip(('--primary', '--accent'), warna):
+            if re.fullmatch(r'#[0-9a-fA-F]{6}', w or ''):
+                perintah += [k, w]
+        run = subprocess.run(perintah, capture_output=True, text=True, timeout=600)
+        nilai = dict(b.partition('=')[::2] for b in run.stdout.splitlines() if '=' in b)
+        logo = Path(nilai['png']) if nilai.get('png') and Path(nilai['png']).is_file() else None
+        ikon = Path(nilai['icon_png']) if nilai.get('icon_png') and Path(nilai['icon_png']).is_file() else None
+        contoh = True
+        if not logo:
+            log(f"logo: logo contoh gagal ({nilai.get('error') or 'png_tidak_ada'})")
+            return 1
+        log(f"logo: logo contoh dibuat (ai={nilai.get('ai') or '-'})")
+    nama_situs = baca_manifest(domain).get('site_title') or domain
+    id_logo = unggah_media(s, docroot, logo, f'Logo {nama_situs}')
+    id_ikon = unggah_media(s, docroot, ikon, f'Ikon {nama_situs}') if ikon and ikon != logo else (id_logo if ikon else 0)
+    hasil = s.php(docroot, php_data(PHP_LOGO, {'pasang': 1, 'logo': id_logo, 'ikon': id_ikon, 'contoh': contoh}))
+    s.bash(f'chown -R {shlex.quote(sal["da_user"])}: {shlex.quote(docroot)}/wp-content/uploads; '
+           f'{WP} cache flush --path={shlex.quote(docroot)} --quiet 2>/dev/null; true')
+    log(f"logo: terpasang id {hasil.get('logo')} ikon {id_ikon or '-'}{' (contoh)' if contoh else ''}")
+    status_tulis(domain, logo={'id': hasil.get('logo'), 'contoh': contoh, 'sumber': sumber if not contoh else 'velocity-logo'})
+    return 0 if hasil.get('logo') == id_logo else 1
+
+
 def rapikan(domain):
     s, sal, st = salinan_server(domain)
     inv = json.loads((folder(domain) / 'inventaris.json').read_text())
@@ -1874,6 +1967,7 @@ def laporan(domain):
     e = html.escape
     lok = st.get('lokasi') or {}
     tempat = ('salinan di folder <code>/new</code> hosting klien (situs asli tidak diubah)' if sal.get('tempat') == 'new'
+              else 'salinan di subdomain <code>new.</code> hosting klien (situs asli tidak diubah)' if sal.get('tempat') == 'sub'
               else 'staging velocitydatacenter.biz (' + e(str(lok.get('alasan', ''))) + ')')
     cad = st.get('cadangan') or {}
     impor = sal.get('impor') or {}
@@ -1924,7 +2018,7 @@ def laporan(domain):
 def main():
     arg = [a for a in sys.argv[1:] if not a.startswith('--')]
     opsi = dict(a[2:].partition('=')[::2] for a in sys.argv[1:] if a.startswith('--'))
-    if len(arg) != 2 or arg[0] not in ('siapkan', 'persiapan', 'rapikan', 'laporan', 'status'):
+    if len(arg) != 2 or arg[0] not in ('siapkan', 'persiapan', 'rapikan', 'logo', 'laporan', 'status'):
         print(__doc__, file=sys.stderr)
         return 2
     perintah, domain = arg[0], arg[1].lower().strip()
@@ -1938,8 +2032,10 @@ def main():
         if 'qa' in opsi:
             status_tulis(domain, qa=opsi['qa'] or 'bersih')
         return laporan(domain)
-    if perintah in ('persiapan', 'rapikan'):
+    if perintah in ('persiapan', 'rapikan', 'logo'):
         try:
+            if perintah == 'logo':
+                return pasang_logo(domain)
             return persiapan(domain, coba='coba' in opsi) if perintah == 'persiapan' else rapikan(domain)
         except (RuntimeError, subprocess.TimeoutExpired, OSError, ValueError, KeyError) as e:
             status_tulis(domain, galat=f'{perintah}: {e}'[:500])

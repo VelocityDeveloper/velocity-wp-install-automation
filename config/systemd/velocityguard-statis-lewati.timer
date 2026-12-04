@@ -1,0 +1,9 @@
+[Unit]
+Description=VelocityGuard statis-lewati tiap 10 menit
+
+[Timer]
+OnBootSec=120
+OnUnitActiveSec=600
+
+[Install]
+WantedBy=timers.target

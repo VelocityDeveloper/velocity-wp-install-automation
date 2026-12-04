@@ -12,6 +12,8 @@
 # Dari ip-putih sanke (dipasang manual sebelumnya, disatukan 22 Nov agar tidak hilang saat paket baru)
 158.140.180.78
 182.10.35.109
+# Klien lintas-jateng.com (WA 6289622201475, Telkomsel seluler), 23 Nov: masuk velocityguard_rep sanke krn WAF 7700401 di sa-ijaan.com
+182.8.213.50
 # Jetpack / WordPress.com (memakai xmlrpc.php)
 192.0.64.0/18
 # localhost

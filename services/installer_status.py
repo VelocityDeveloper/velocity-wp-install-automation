@@ -535,6 +535,7 @@ def _parse_resource(teks):
         total = sum(d)
         idle = d[3] + (d[4] if len(d) > 4 else 0)
         out['cpu'] = round((total - idle) * 100 / total, 1) if total > 0 else 0
+        out['cpu_jiffies'] = cpu['C2']  # counter kumulatif: server-usage-catat menghitung rata-rata 5 mnt dari selisihnya
     if mem.get('MemTotal'):
         t, a = mem['MemTotal'], mem.get('MemAvailable', 0)
         out['ram'] = {'total': t, 'used': t - a, 'persen': round((t - a) * 100 / t, 1)}
@@ -703,6 +704,7 @@ def _reboot_simpan():
 # PC kantor (PC Lokal = dashboard ini, PC Backup), sengaja di luar servers.json agar tidak ikut jadi
 # tujuan installer, CSF, WAF, atau antivirus. Entri = kolom server biasa + 'jenis' ('lokal' | 'backup').
 # Server hosting dari servers.json berjenis 'hosting'; jenis jadi tag pembeda di halaman Server.
+# Jenis 'vps' = node VPS velocity-cloud (Incus, mis. Matsuba): hanya Monitoring/Resource, tanpa Proteksi.
 MONITOR_TAMBAHAN = Path('/var/lib/velocity/servers-monitor.json')
 JENIS_PC = ('lokal', 'backup')
 
@@ -812,7 +814,8 @@ def _daftar_server():
 
 def _server_proteksi():
     """Server hosting (CSF) + PC kantor (firewalld/ufw); agen memilih backend sendiri."""
-    return server_dipantau()
+    # Node VPS: firewall nftables dari pasang-node-publik.sh (DNAT relay ke VM), agen firewall tak boleh menyentuhnya
+    return [s for s in server_dipantau() if s.get('jenis') != 'vps']
 
 
 def _firewall_satu(srv, key, kode, perintah, batas=60):
@@ -1989,6 +1992,39 @@ def antivirus_scan_gabung(host):
     return {**g, 'temuan': [t for t in g['temuan'] if not dikarantina.get(t.get('path'), 0) > t['scan']]}
 
 
+SPAM_TANDA = re.compile(r'SEO|Spam|Judi|Kasino|Cloaking|PluginPalsu|AdminCuriga')
+
+
+def spam_situs(host):
+    """Tab "Spam situs" /server/spam: temuan antivirus bertanda spam SEO/judi/kasino/cloaking/admin palsu per domain
+    dari gabungan scan (yang ditandai aman & sudah dikarantina dibuang). Tindakan tetap di halaman Antivirus."""
+    g = antivirus_scan_gabung(host)
+    if g.get('error'):
+        return {'situs': [], 'error': g['error']}
+    per = {}
+    for t in g['temuan']:
+        if t.get('aman'):
+            continue
+        tanda = [x['id'] for x in t.get('tanda') or [] if SPAM_TANDA.search(x.get('id') or '')]
+        if not tanda:
+            continue
+        path = t.get('path') or ''
+        m = re.search(r'/domains/([^/#]+)', path) or re.search(r'https?://([^/#]+)', path)
+        dom = m.group(1) if m else (t.get('user') or '?')
+        x = per.setdefault(dom, {'domain': dom, 'user': t.get('user'), 'temuan': 0, 'tanda': {}, 'virus': 0, 'scan': 0, 'contoh': []})
+        x['temuan'] += 1
+        x['virus'] += t.get('tingkat') == 'virus'
+        x['scan'] = max(x['scan'], t.get('scan') or 0)
+        for i in tanda:
+            x['tanda'][i] = x['tanda'].get(i, 0) + 1
+        if len(x['contoh']) < 3:
+            x['contoh'].append(path)
+    situs = sorted(per.values(), key=lambda x: (-x['virus'], -x['temuan']))
+    for x in situs:
+        x['tanda'] = [{'k': k, 'n': n} for k, n in sorted(x['tanda'].items(), key=lambda v: -v[1])]
+    return {'situs': situs, 'scan_gabung': g.get('gabung')}
+
+
 def antivirus_aksi(payload):
     aksi = payload.get('aksi')
     if aksi not in ('karantina', 'kembalikan', 'hapus', 'aman', 'batal_aman', 'putih', 'batal_putih', 'laporan_fp', 'bersihkan_wp', 'lupakan'):
@@ -2492,7 +2528,7 @@ def bfm_setelan(payload):
             durasi = int(a.get('durasi', lama[k]['durasi']))
         except (TypeError, ValueError):
             return {'error': 'setelan_tidak_sah'}, 400
-        if not 2 <= ambang <= 500 or durasi not in BFM_DURASI:
+        if not 1 <= ambang <= 500 or durasi not in BFM_DURASI:  # 1 = langsung blokir pada hit pertama (16 Nov)
             return {'error': 'setelan_tidak_sah'}, 400
         baru[k] = {'aktif': bool(a.get('aktif', lama[k]['aktif'])), 'ambang': ambang, 'durasi': durasi}
     BFM_DIR.mkdir(parents=True, exist_ok=True)
@@ -2698,7 +2734,8 @@ server_lonjakan.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_ke
 
 # Pantauan Realtime (antrean email, spam, peretasan, DDoS, sistem) satu panel /server/pantau, logika di services/server_pantau.py
 import server_pantau  # noqa: E402
-server_pantau.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_file(), lambda p: firewall_aksi(p))
+server_pantau.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_file(), lambda p: firewall_aksi(p),
+                     lambda teks, server, kunci: kirim_telegram_server(teks, 'akun_bobol', server, kunci))
 # VelocityGuard: laporan celah harian, kandidat virtual patch, catatan insiden (services/velocityguard.py)
 import velocityguard  # noqa: E402
 velocityguard.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_file(), kirim_telegram_server)
@@ -2790,6 +2827,8 @@ for h in /sys/class/hwmon/hwmon*; do case "$(cat $h/name 2>/dev/null)" in corete
 rt=/tmp/lshttpd/.rtreport; [ -r $rt ] && { echo "W $(grep -m1 '^REQ_RATE \[\]' $rt)"; echo "K $(grep -m1 '^MAXCONN' $rt)"; }
 # nginx (DA nginx_apache, mis. sanke): penghitung request kumulatif stub_status /nginx_status (hanya 127.0.0.1)
 [ -r $rt ] || curl -s -m 3 -H "Host: $(hostname)" http://127.0.0.1/nginx_status 2>/dev/null | awk 'NR==3 && $3 ~ /^[0-9]+$/ {print "R "$3}'
+# Tolakan VGuard (444/429 sebelum PHP, 2 byte per request) — dikurangkan dari R agar grafik = request yang sampai situs
+[ -r /var/log/nginx/vg-tolak-hitung.log ] && echo "X $(stat -c %s /var/log/nginx/vg-tolak-hitung.log)"
 echo "E $(ss -Htn state established '( sport = :80 or sport = :443 )' 2>/dev/null | wc -l)"
 dev=$(ip -o route get 1.1.1.1 2>/dev/null | sed -n 's/.* dev \([^ ]*\).*/\1/p'); [ -n "$dev" ] && echo "N $(grep -E "^ *$dev:" /proc/net/dev | tr ':' ' ')"
 # iDRAC (Dell, IPMI in-band ±0,15 dtk): daya listrik (W) + suhu udara masuk; /usr/bin langsung, bukan pembungkus shutdown-guard
@@ -2821,6 +2860,8 @@ def usage_sampel(srv, key):
                 out['established'] = int(isi.strip() or 0)
             elif kode == 'R':
                 out['req_total'] = int(isi)
+            elif kode == 'X':
+                out['tolak_byte'] = int(isi)
             elif kode == 'T':
                 out['suhu'] = round(int(isi) / 1000, 1)  # inti CPU terpanas, °C
             elif kode == 'P':
@@ -2835,6 +2876,8 @@ def usage_sampel(srv, key):
     # Penghitung nginx ikut dict net agar selisihnya dihitung bersama counter jaringan (state yang sama)
     if out.get('net') and 'req_total' in out:
         out['net']['rq'] = out.pop('req_total')
+        if 'tolak_byte' in out:
+            out['net']['tb'] = out.pop('tolak_byte')
     out['ok'] = True
     return out
 
@@ -2853,7 +2896,13 @@ def usage_net(net, lama, now, maks_dt):
         dt = now - lama['t']
         hasil = {'net_in': round((net['rx'] - lama['rx']) * 8 / dt / 1e6, 2), 'net_out': round((net['tx'] - lama['tx']) * 8 / dt / 1e6, 2)}
         if 'rq' in net and net['rq'] >= lama.get('rq', net['rq'] + 1):  # nginx restart → counter mulai 0, lewati
-            hasil['req'] = round((net['rq'] - lama['rq']) / dt, 1)
+            rq = net['rq'] - lama['rq']
+            if 'tb' in net:
+                # Tolakan VGuard tak dihitung; berkas hitung dirotasi (ukuran turun) / catatan lama tanpa tb → lewati sampel
+                if net['tb'] < lama.get('tb', net['tb'] + 1):
+                    return hasil
+                rq = max(rq - (net['tb'] - lama['tb']) // 2, 0)
+            hasil['req'] = round(rq / dt, 1)
         return hasil
     return {}
 
@@ -3022,8 +3071,17 @@ def staging_target():
 
 
 def diminta_staging(domain):
-    """Deskripsi tiket CRM domain ini meminta pengerjaan di staging web Velocity."""
-    return bool((crm_projects().get(domain.lower()) or {}).get('staging'))
+    """Deskripsi tiket CRM domain ini meminta pengerjaan di staging web Velocity, atau project DP
+    yang akun DA-nya belum dibuat di server mana pun: dikerjakan di staging supaya batas 3 jam
+    terkejar, dan baru dipindah ke live sesudah lunas (manual, keputusan user 2026-11-23).
+    shortcut: server yang gagal dicek SSH dianggap tidak punya akun (Fahmi/Cahyadi sudah mati tapi masih
+    di daftar server); kalau Sanke/Shiro sedang down, project DP bisa terpasang di staging walau akunnya ada."""
+    crm = crm_projects().get(domain.lower()) or {}
+    if crm.get('staging'):
+        return True
+    if not crm.get('dp') or crm.get('konsep') or crm.get('laravel'):
+        return False
+    return server_pemilik_domain(domain) is None
 
 
 def validate_manifest(path: Path):
@@ -3170,7 +3228,14 @@ def _fetch_crm_projects_now():
                 # ambil yang paling dekat karena itu yang paling mendesak.
                 cur = found.setdefault(name, {'paket': '', 'deadline': '', 'jenis': [],
                                               'crm_status': '', 'webmaster': '', 'subfolder': '',
-                                              'staging': False, 'laravel': False})
+                                              'staging': False, 'laravel': False,
+                                              'dp': False, 'konsep': False})
+                # DP = order belum lunas (lunas='belum'); web konsep (konsep=1) dikecualikan dari
+                # aturan DP dan tetap urut deadline (keputusan user 2026-11-23).
+                if item.get('konsep'):
+                    cur['konsep'] = True
+                elif item.get('lunas') == 'belum':
+                    cur['dp'] = True
                 if laravel_dari_deskripsi(item.get('deskripsi')):
                     cur['laravel'] = True
                 if 'apk' not in jenis.lower() and staging_dari_deskripsi(item.get('deskripsi')):
@@ -3340,6 +3405,7 @@ def _queue_row(name, source, antrean, claims, connected_hosts):
     row['deadline'] = crm.get('deadline') or None
     row['jenis'] = crm.get('jenis') or []
     row['laravel'] = bool(crm.get('laravel'))
+    row['dp'] = bool(crm.get('dp')) and not crm.get('konsep')
     row['crm_status'] = crm.get('crm_status') or None
     row['webmaster'] = crm.get('webmaster') or None
     row['claim'] = claims.get(key)
@@ -3420,6 +3486,7 @@ def domains():
             'paket': crm.get('paket') or None,
             'deadline': crm.get('deadline') or None,
             'jenis': crm.get('jenis') or [],
+            'dp': bool(crm.get('dp')) and not crm.get('konsep'),
             'crm_status': crm.get('crm_status') or None,
             'webmaster': crm.get('webmaster') or None,
             'claim': claim,
@@ -3675,6 +3742,48 @@ def _write_manifest_lines(manifest: Path, lines):
     os.replace(tmp, manifest)
 
 
+_EMAIL_RE = re.compile(r'[A-Za-z0-9._%+-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)*\.[A-Za-z]{2,}')
+# Email tim/template, bukan email klien.
+_EMAIL_BUKAN_KLIEN = re.compile(r'@(example\.|velocitydeveloper\.|velocity\.ai\.id)|^(bantuanvelocity|bantuanvdc|revisiweb)@', re.I)
+
+
+def _email_klien(teks: str) -> str:
+    for m in _EMAIL_RE.finditer(teks or ''):
+        cand = m.group(0).strip('.').lower()
+        if not _EMAIL_BUKAN_KLIEN.search(cand):
+            return cand
+    return ''
+
+
+def _login_wp(domain: str, folders=()) -> tuple:
+    """(username, email) admin WordPress untuk situs yang belum terpasang
+    (keputusan user 2026-12-02):
+    - email: email di catatan hosting <domain>.txt (email aktif klien) -> email di
+      form isian (.doc/.docx) -> contoh admin@<domain>;
+    - username: username di catatan hosting -> 8 huruf/angka awal nama domain.
+    Staging juga memakai aturan ini (dulu login WP = akun DA staging)."""
+    user, _ = read_hosting_notes(domain)
+    email = ''
+    try:
+        email = _email_klien((folder_klien(domain) / f'{domain}.txt').read_text(errors='replace'))
+    except OSError:
+        pass
+    if not email:
+        for folder in folders:
+            try:
+                if not Path(folder).is_dir():
+                    continue
+                f = read_client_form(folder)['fields']
+            except Exception:
+                continue
+            email = _email_klien(f.get('Email', '')) or _email_klien(f.get('Kontak untuk di web', ''))
+            if email:
+                break
+    if not user:
+        user = re.sub(r'[^a-z0-9]', '', domain.split('.')[0].lower())[:8] or 'admin'
+    return user[:16], email or f'admin@{domain}'
+
+
 def _sync_hosting_notes(domain: str, manifest: Path, allow_regenerate: bool = True):
     """Samakan manifest dengan catatan hosting PM (<domain>.txt) sebelum dipakai.
 
@@ -3713,6 +3822,24 @@ def _sync_hosting_notes(domain: str, manifest: Path, allow_regenerate: bool = Tr
     # (WP_INSTALL_ADMIN_PASSWORD_FILE), bukan lagi file password bersama.
     if password:
         new_lines.append(f'da_password_file={per_domain}')
+    # Login WP mengikuti catatan/form terbaru selama situs belum terpasang. Sesudah
+    # terpasang jangan diubah: installer akan membuat admin baru & menghapus yang lama.
+    if domain not in installed_domains():
+        cfg_baru = {l.split('=', 1)[0].strip(): l.split('=', 1)[1].strip() for l in new_lines if '=' in l}
+        folders = (folder_klien(domain), ROOT / domain)
+        wp_user, wp_email = _login_wp(domain, folders)
+        email_lama = cfg_baru.get('admin_email', '')
+        # Email yang ditulis manual (bukan contoh admin@) tetap dipakai bila sumber
+        # catatan/form tidak punya email.
+        if wp_email.startswith('admin@') and email_lama and not email_lama.startswith('admin@'):
+            wp_email = email_lama
+        baru = {'admin_user': wp_user, 'admin_email': wp_email}
+        new_lines = [f'{l.split("=", 1)[0].strip()}={baru[l.split("=", 1)[0].strip()]}'
+                     if '=' in l and l.split('=', 1)[0].strip() in baru else l for l in new_lines]
+        if 'admin_user' not in cfg_baru:
+            new_lines.append(f'admin_user={wp_user}')
+        if 'admin_email' not in cfg_baru:
+            new_lines.append(f'admin_email={wp_email}')
     if new_lines != lines:
         _write_manifest_lines(manifest, new_lines)
         changes.append('manifest_password_diperbarui')
@@ -3803,7 +3930,7 @@ def generate_manifest(domain: str):
         try:
             if nf.is_file():
                 txt = nf.read_text(errors='replace')
-                m = re.search(r'^\s*(?:user ?name|user|login)\s*[:=]\s*([A-Za-z0-9_-]+)', txt, re.I | re.M)
+                m = re.search(r'^\s*(?:user ?name|user|login)\s*[:=][ \t]*([A-Za-z0-9_-]+)', txt, re.I | re.M)
                 if m:
                     # Username asli akun dipakai utuh (bukan dipotong 8): potongan
                     # tidak akan pernah cocok dengan akun yang dibuat PM.
@@ -3827,7 +3954,9 @@ def generate_manifest(domain: str):
     if not re.match(r'^[0-9]+$', port) or not (1 <= int(port) <= 65535):
         port = '22'
     ssh_user = srv['user']
-    admin_email = ''
+    admin_user, admin_email = _login_wp(domain, (folder_klien(domain), src, folder))
+    if admin_email.startswith('admin@'):
+        admin_email = ''
     for notes in (src / 'notes-credentials.txt', folder / 'notes-credentials.txt'):
         if admin_email or not notes.is_file():
             continue
@@ -3877,8 +4006,9 @@ def generate_manifest(domain: str):
         f'domain={domain}\n'
         f'db_name={db_name}\n'
         f'db_user={db_user}\n'
-        # WP admin = DA user; password-nya ditambahkan _sync_hosting_notes dari
-        # catatan hosting PM (bukan file password bersama seperti dulu).
+        # Login WP: username & email dari catatan hosting/form (_login_wp); password-nya
+        # ditambahkan _sync_hosting_notes dari catatan hosting PM.
+        f'admin_user={admin_user}\n'
         f'admin_email={admin_email or ("admin@" + domain)}\n'
         f'site_title={_site_title_from_form((folder_klien(domain), src, folder), labels.replace("-", " ").title())}\n'
     )
@@ -4008,11 +4138,27 @@ def start_run(domain: str, mode: str):
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
 import laravel_proyek  # noqa: E402
 import token_alur  # noqa: E402
+import token_bot  # noqa: E402
+threading.Thread(target=token_bot.rekap, daemon=True).start()  # panaskan cache riwayat bot (baca pertama ±10 dtk saat disk dingin)
 
 # --- AI Model Management ---
 
 # ID model boleh memuat garis miring (permintaan user 2026-09-16): penyedia seperti
 # OpenRouter/Together memakai nama berbentuk "vendor/model", mis. `meta-llama/llama-3-70b`.
+# Akun Claude utama installer (dibaca scripts/claude-akun tiap panggilan; env CLAUDE_AKUN_UTAMA menang).
+CLAUDE_AKUN_UTAMA = Path('/var/lib/velocity/claude-akun/utama.json')
+
+
+def claude_akun_utama():
+    try:
+        d = json.loads(CLAUDE_AKUN_UTAMA.read_text())
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict) or str(d.get('akun')) not in ('1', '2'):
+        d = {'akun': '1'}
+    return {'akun': str(d['akun']), 'oleh': d.get('oleh', ''), 'waktu': d.get('waktu', '')}
+
+
 # Ruas tidak boleh kosong dan `..` ditolak — id ikut masuk ke URL /api/ai/models/<id>/delete.
 CLAUDE_MODEL_ALIAS = ('opus', 'sonnet', 'haiku')
 AI_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$')
@@ -4722,11 +4868,26 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(server_lonjakan.riwayat((parse_qs(parsed.query).get('server') or [''])[0]))
             return
+        if path == '/api/servers/pantau/sandi':
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            self._send_json(server_pantau.riwayat_sandi())
+            return
         if path == '/api/servers/pantau':
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
                 return
             self._send_json(server_pantau.ringkasan())
+            return
+        if path == '/api/servers/spam':
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            q = parse_qs(parsed.query)
+            host = (q.get('server') or [''])[0]
+            segar = (q.get('segar') or [''])[0] == '1'
+            self._send_json({'email': server_pantau.spam(host, segar), **spam_situs(host)})
             return
         if path == '/api/servers/judi':
             if not _check_auth(self):
@@ -4912,11 +5073,24 @@ class Handler(BaseHTTPRequestHandler):
                 safe['models'].append(mm)
             self._send_json(safe)
             return
+        if path == '/api/ai/claude-akun':
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            self._send_json(claude_akun_utama())
+            return
         if path == '/api/ai/usage':
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
                 return
             self._send_json(ai_token_usage())
+            return
+        if path == '/api/ai/token-bot':  # /token/bot-velocity: token bot.velocity.ai.id dari riwayat velocity-bot
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            q = {k: v[0] for k, v in parse_qs(parsed.query).items() if k in ('rentang', 'divisi', 'akun', 'grup')}
+            self._send_json(token_bot.rekap(**q))
             return
         if path == '/api/ai/token-proyek':
             if not _check_auth(self):
@@ -4977,12 +5151,13 @@ class Handler(BaseHTTPRequestHandler):
                           '/api/servers/waf/aksi', '/api/servers/waf/setelan',
                           '/api/servers/bfm/aksi', '/api/servers/bfm/setelan',
                           '/api/servers/limit/aksi',
-                          '/api/servers/pantau/aksi', '/api/servers/pantau/lepas',
+                          '/api/servers/pantau/aksi', '/api/servers/pantau/lepas', '/api/servers/pantau/tahan',
+                          '/api/servers/pantau/akun', '/api/servers/pantau/karantina',
                           '/api/servers/cms/scan', '/api/servers/cms/scan/akun',
                           '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek',
                           '/api/servers/guard/celah/scan', '/api/servers/guard/insiden',
                           '/api/ai/models', '/api/ai/models/test', '/api/ai/models/set-default',
-                          '/api/ai/content/run')
+                          '/api/ai/content/run', '/api/ai/claude-akun')
         is_allowed = path in allowed_static or path.startswith('/api/ai/models/') or path.startswith('/api/laravel/')
         if not is_allowed:
             self.send_error(404)
@@ -5113,13 +5288,16 @@ class Handler(BaseHTTPRequestHandler):
                              '/api/servers/cms/suspend/cek': server_cms.suspend_cek}[path](payload)
                 self._send_json(obj, kode)
                 return
-            if path in ('/api/servers/pantau/aksi', '/api/servers/pantau/lepas'):
+            if path in ('/api/servers/pantau/aksi', '/api/servers/pantau/lepas', '/api/servers/pantau/tahan', '/api/servers/pantau/akun',
+                        '/api/servers/pantau/karantina'):
                 # Blokir IP / hapus email frozen / bekukan antrean di server produksi: Origin wajib sama dengan Host
                 origin = urlparse(self.headers.get('Origin') or '').netloc
                 if origin and origin != (self.headers.get('Host') or ''):
                     self._send_json({'error': 'forbidden'}, 403)
                     return
-                obj, kode = (server_pantau.aksi if path.endswith('/aksi') else server_pantau.lepas_pengirim)(payload)
+                obj, kode = (server_pantau.aksi(payload) if path.endswith('/aksi') else server_pantau.akun_aksi(payload) if path.endswith('/akun') else
+                             server_pantau.karantina_aksi(payload) if path.endswith('/karantina') else
+                             server_pantau.ubah_pengirim(payload, 'tahan_pengirim' if path.endswith('/tahan') else 'lepas_pengirim'))
                 self._send_json(obj, kode)
                 return
             if path == '/api/servers/limit/aksi':
@@ -5199,6 +5377,24 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json({'status': 'ok', 'default_model': model_id})
             else:
                 self._send_json({'error': 'model_not_found', 'model_id': model_id}, 404)
+            return
+        if path == '/api/ai/claude-akun':
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(length) or b'{}')
+            except (ValueError, OSError):
+                self._send_json({'error': 'invalid_json'}, 400)
+                return
+            akun = str(payload.get('akun') or '')
+            if akun not in ('1', '2'):
+                self._send_json({'error': 'akun_tidak_dikenal'}, 400)
+                return
+            CLAUDE_AKUN_UTAMA.parent.mkdir(parents=True, exist_ok=True)
+            tmp = CLAUDE_AKUN_UTAMA.with_suffix('.tmp')
+            tmp.write_text(json.dumps({'akun': akun, 'oleh': str(payload.get('oleh') or ''),
+                                       'waktu': time.strftime('%Y-%m-%d %H:%M:%S')}))
+            tmp.replace(CLAUDE_AKUN_UTAMA)
+            self._send_json({'status': 'ok', **claude_akun_utama()})
             return
         if path == '/api/ai/models/pemakaian':
             try:

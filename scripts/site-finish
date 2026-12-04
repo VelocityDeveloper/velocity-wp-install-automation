@@ -1020,15 +1020,15 @@ def logo_media_key(logo, folder, contoh):
     return f'{logo.relative_to(folder)}:{logo.stat().st_size}'
 
 
-def buat_logo_contoh(domain, nama, warna):
+def buat_logo_contoh(domain, nama, warna, bidang=''):
     """Panggil scripts/velocity-logo; kegagalan tidak boleh menghentikan finishing."""
-    perintah = [sys.executable, str(HERE / 'velocity-logo'), domain, '--nama', nama]
+    perintah = [sys.executable, str(HERE / 'velocity-logo'), domain, '--nama', nama, '--bidang', bidang]
     if warna:
         perintah += ['--primary', warna[0]]
         if len(warna) > 1:
             perintah += ['--accent', warna[1]]
     try:
-        hasil = subprocess.run(perintah, capture_output=True, text=True, timeout=120)
+        hasil = subprocess.run(perintah, capture_output=True, text=True, timeout=600)  # 2 gambar AI ±1 mnt
     except (OSError, subprocess.SubprocessError) as e:
         print(f'finish: logo_contoh_gagal:{type(e).__name__}')
         return None
@@ -1042,7 +1042,7 @@ def buat_logo_contoh(domain, nama, warna):
         print(f'finish: logo_contoh_gagal:{nilai.get("error") or "png_tidak_ada"}')
         return None
     icon = Path(nilai['icon_png']) if nilai.get('icon_png') and Path(nilai['icon_png']).is_file() else None
-    print(f'finish: logo_contoh_dibuat:{nilai.get("inisial", "")}')
+    print(f'finish: logo_contoh_dibuat:{nilai.get("inisial", "")} ai={nilai.get("ai") or "-"}')
     return {'logo': logo, 'icon': icon, 'svg': nilai.get('svg', '')}
 
 
@@ -1223,7 +1223,7 @@ def main():
     # Klien sering menulis "logo menyusul". Supaya situs tidak tampil tanpa
     # identitas sama sekali, dibuatkan logo contoh dari nama + warna tema —
     # penanda sementara yang gampang diganti PM/desainer, bukan logo final.
-    logo_contoh = None if logo else buat_logo_contoh(domain, title, warna_klien(field(fields, r'warna tema')))
+    logo_contoh = None if logo else buat_logo_contoh(domain, title, warna_klien(field(fields, r'warna tema')), tagline or '')
     if logo_contoh:
         logo = logo_contoh.get('logo')
     size = image_size(logo) if logo else None

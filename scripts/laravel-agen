@@ -5,7 +5,7 @@
   laravel-agen <project-NNN> --deploy    hanya deploy dev (tombol "Deploy dev" di tab Agen)
 
 Per fitur (urutan fitur.json, status antre/revisi):
-  1. tarik commit terbaru bila salinan kerja bersih; tunggu antrean agen bersama (desain-claude.lock)
+  1. tarik commit terbaru bila salinan kerja bersih; tunggu jalur agen kosong (jalur 2 desain-claude-2.lock = Claude 2, jalur 1 desain-claude.lock bersama desain WP)
   2. `claude -p` (Opus terbaru) di /home/<app> dengan tugas templates/laravel/agen-fitur.md;
      alat dibatasi (baca/tulis berkas + php artisan/composer/npm/pint/pest/git baca), tanpa web, tanpa commit
   3. runner memverifikasi SENDIRI: pint, migrate dev, `php artisan test`, seeder setiap model (migrate:fresh --seed
@@ -386,6 +386,29 @@ def prompt_fitur(p, fitur, f, app_dir=None):
     return t
 
 
+# 2 jalur agen (perintah user 1 Des 2026): dulu satu kunci desain-claude.lock untuk semua agen, sehingga
+# project Laravel berbeda (dan desain WP) saling antre fitur demi fitur. Jalur 2 = khusus Laravel di akun
+# Claude 2; jalur 1 = kunci lama bersama desain WP, akun utama (saklar dash /ai). Satu project tetap satu fitur.
+JALUR_AGEN = [('/var/lib/velocity/desain-claude-2.lock', '2'), ('/var/lib/velocity/desain-claude.lock', '')]
+
+
+def ambil_jalur():
+    """Kunci jalur agen yang kosong (jalur 2 didahulukan); tunggu bila keduanya dipakai. -> (berkas kunci, akun)."""
+    menunggu = False
+    while True:
+        for path, akun in JALUR_AGEN:
+            kunci = open(path, 'w')
+            try:
+                fcntl.flock(kunci, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                return kunci, akun
+            except BlockingIOError:
+                kunci.close()
+        if not menunggu:
+            log('Menunggu antrean agen Claude (kedua jalur sedang dipakai)…')
+            menunggu = True
+        time.sleep(15)
+
+
 def jalankan_claude(DC, app_dir, prompt, menit, env, model=''):
     env = {k: v for k, v in env.items() if k != 'ANTHROPIC_DEFAULT_OPUS_MODEL'}
     opus = DC.opus_terbaru(env)
@@ -673,7 +696,8 @@ def main():
             if not deploy_dev(slug, app, app_dir, port):
                 akhir = 'deploy_gagal'
             break
-        gerbang = L.gerbang_review(fitur)
+        # 26 Nov: proyek.json tanpa_gerbang_review=true -> semua fitur dikerjakan dulu, review di akhir (permintaan webmaster)
+        gerbang = [] if p.get('tanpa_gerbang_review') else L.gerbang_review(fitur)
         if gerbang and f['status'] != 'revisi' and f['id'] not in [x['id'] for x in fitur[:L.konfig_jadwal()['fitur_gerbang_review']]]:
             log(f"Fitur fondasi {', '.join(gerbang)} belum direview webmaster. Agen berhenti sebelum {f['id']} supaya "
                 f"masukan soal struktur dasar masuk dulu; lanjut otomatis sesudah semuanya direview (OK atau Revisi).")
@@ -711,13 +735,11 @@ def main():
 
         menit = int(min(MENIT_MAKS, max(MENIT_MIN, float(f.get('jam_agen') or 1) * 60 * 3), menit_sampai(BATAS_KERAS)))
         L.DASAR.mkdir(parents=True, exist_ok=True)
-        with open('/var/lib/velocity/desain-claude.lock', 'w') as kunci:
-            try:
-                fcntl.flock(kunci, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            except BlockingIOError:
-                log('Menunggu antrean agen Claude (agen lain sedang bekerja)…')
-                fcntl.flock(kunci, fcntl.LOCK_EX)
-            hasil = jalankan_claude(DC, app_dir, prompt_fitur(p, fitur, f, app_dir), menit, env,
+        kunci, akun_jalur = ambil_jalur()
+        with kunci:
+            log(f"jalur agen {'2 (Claude 2)' if akun_jalur else '1 (akun utama, bersama desain WP)'}")
+            hasil = jalankan_claude(DC, app_dir, prompt_fitur(p, fitur, f, app_dir), menit,
+                                    {**env, 'CLAUDE_AKUN_UTAMA': akun_jalur} if akun_jalur else env,
                                     str(p.get('model_agen') or ''))
         catat_pemakaian(DC, slug, fid, hasil, adalah_revisi)
         hari_ini = datetime.now().strftime('%Y-%m-%d')

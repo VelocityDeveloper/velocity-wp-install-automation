@@ -2,7 +2,7 @@
 """Pembungkus `claude` untuk agen installer: pilih langganan Claude yang masih punya kuota.
 
 Dua langganan (5 Okt 2026): akun 1 = /root/.claude (bantuanvdc), akun 2 = /root/.claude-2 (revisiweb).
-Akun utama didahulukan (13 Nov 2026: akun 2, dulu akun 1; ubah lewat CLAUDE_AKUN_UTAMA=1|2);
+Akun utama didahulukan (DATA/utama.json dari saklar dash /ai, bawaan akun 1; env CLAUDE_AKUN_UTAMA=1|2 menang);
 pindah ke akun lain kalau akun utama mendekati batas atau baru saja kena limit, kembali ke akun
 utama begitu kuotanya pulih.
 
@@ -11,9 +11,10 @@ Pilihan akun:
     Data lebih tua dari 3 menit disegarkan dulu (claude-limit, dikunci supaya tidak serentak).
     Akun dianggap penuh bila persen >= CLAUDE_AKUN_AMBANG (bawaan 95).
   - Reaktif: kalau claude keluar gagal dengan pesan limit, akun itu ditandai habis sampai jam reset
-    (DATA/habis-<akun>.json). Untuk --output-format text/json (keluaran ditahan sampai selesai)
-    panggilan langsung diulang di akun lain; stream-json diteruskan live, jadi hanya ditandai dan
-    panggilan berikutnya yang pindah.
+    (DATA/habis-<akun>.json).
+  - Failover (1 Des 2026): claude keluar gagal karena APA PUN (limit, login kedaluwarsa, overload,
+    galat API) -> panggilan diulang sekali di akun lain, termasuk stream-json (pemanggil memakai event
+    result terakhir). Tidak diulang bila dihentikan pemanggil (timeout/sinyal) atau error_max_turns/budget.
   - Kalau keduanya penuh, dipilih yang persennya lebih rendah.
   - Kredit API habis ("Credit balance is too low", 20 Okt 2026): panggilan yang membawa
     ANTHROPIC_API_KEY langsung diulang tanpa kunci itu (pakai paket langganan di atas), dan selama
@@ -44,7 +45,18 @@ LIMIT = {"1": BRAIN / "limit.json", "2": BRAIN / "limit-2.json"}
 CLAUDE_LIMIT = Path(__file__).resolve().parent / "claude-limit"
 DATA = Path("/var/lib/velocity/claude-akun")
 STATUS = BRAIN / "claude-akun.json"
-UTAMA = os.environ.get("CLAUDE_AKUN_UTAMA", "").strip() or "2"  # 13 Nov 2026: installer pindah ke Claude 2
+UTAMA_BERKAS = DATA / "utama.json"  # saklar dash.velocity.ai.id/ai (17 Nov 2026)
+
+
+def _utama():
+    try:
+        a = str(json.loads(UTAMA_BERKAS.read_text()).get("akun", ""))
+    except (OSError, ValueError, AttributeError):
+        a = ""
+    return a if a in AKUN else "1"
+
+
+UTAMA = os.environ.get("CLAUDE_AKUN_UTAMA", "").strip() or _utama()  # 17 Nov 2026: bawaan Claude 1 (13–17 Nov akun 2)
 AMBANG = float(os.environ.get("CLAUDE_AKUN_AMBANG") or 95)
 SEGAR = 180       # detik: umur maksimal data batas sebelum disegarkan
 BASI = 1800       # detik: data batas lebih tua dari ini tidak dipercaya (anggap akun masih bisa)
@@ -102,7 +114,7 @@ def pilih(kecuali=()):
     for a in calon:
         persen, _, alasan = info[a]
         if persen is None or persen < AMBANG:
-            return a, alasan if a == UTAMA else f"Claude {UTAMA} penuh ({keadaan(UTAMA)[2]}); Claude {a} {alasan}"
+            return a, alasan if a == UTAMA or UTAMA in kecuali else f"Claude {UTAMA} penuh ({keadaan(UTAMA)[2]}); Claude {a} {alasan}"
     a = min(calon, key=lambda x: info[x][0] if info[x][0] is not None else 0)
     return a, "semua akun penuh, pakai yang paling longgar (" + ", ".join(f"Claude {x} {info[x][2]}" for x in calon) + ")"
 
@@ -191,10 +203,28 @@ def jalankan_alir(akun, argv):
     return p.returncode, ekor["out"], ekor["err"]
 
 
+DIHENTIKAN = []  # sinyal dari pemanggil: claude yang berhenti karenanya tidak diulang di akun lain
+
+
 def terus(p):
     # SIGTERM/SIGINT ke pembungkus diteruskan ke claude
+    def teruskan(n, _f):
+        DIHENTIKAN.append(n)
+        p.send_signal(n)
     for s in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-        signal.signal(s, lambda n, _f: p.send_signal(n))
+        signal.signal(s, teruskan)
+
+
+# Gagal karena batas yang diminta pemanggil sendiri: di akun lain hasilnya sama, jangan diulang.
+POLA_BATAS_SENDIRI = re.compile(r"error_max_turns|error_max_budget|max(?:imum)? turns", re.I)
+
+
+def perlu_pindah(kode, out, err):
+    """Failover (1 Des 2026): claude gagal karena apa pun (login kedaluwarsa, overload, galat API, crash)
+    -> ulang sekali di akun lain. Kecuali dihentikan pemanggil (timeout/kill) atau batas giliran/budget."""
+    if kode == 0 or kode < 0 or DIHENTIKAN:
+        return False
+    return not kena_limit(kode, out, err, POLA_BATAS_SENDIRI)
 
 
 def kena_limit(kode, out, err, pola=POLA_LIMIT):
@@ -233,7 +263,13 @@ def main():
             kode, out, err = jalankan_alir(akun, argv)
         if kena_limit(kode, out, err):
             tandai_habis(akun)
-            catat(akun, alasan, "kena limit (stream-json, panggilan berikutnya pindah akun)")
+            catat(akun, alasan, "kena limit (stream-json)")
+        if perlu_pindah(kode, out, err):
+            # Pemanggil stream-json memakai event result terakhir, jadi sesi ulang menimpa yang gagal.
+            lain, alasan2 = pilih(kecuali=(akun,))
+            if lain != akun:
+                catat(lain, f"ulang: Claude {akun} gagal (kode {kode}); {alasan2}")
+                kode, out, err = jalankan_alir(lain, argv)
         return kode
     # stdin disimpan supaya bisa dikirim ulang ke akun lain; pipa yang tidak mengirim apa pun dalam
     # 3 detik dianggap kosong (perilaku claude sendiri sama), supaya tidak menggantung.
@@ -246,9 +282,11 @@ def main():
         kode, out, err = jalankan_tahan(akun, argv, masukan)
     if kena_limit(kode, out, err):
         tandai_habis(akun)
+    if perlu_pindah(kode, out, err):
+        sebab = "kena limit" if kena_limit(kode, out, err) else f"gagal (kode {kode})"
         lain, alasan2 = pilih(kecuali=(akun,))
         if lain != akun:
-            catat(lain, f"ulang: Claude {akun} kena limit; {alasan2}")
+            catat(lain, f"ulang: Claude {akun} {sebab}; {alasan2}")
             kode, out, err = jalankan_tahan(lain, argv, masukan)
     sys.stdout.buffer.write(out)
     sys.stderr.buffer.write(err)

@@ -1,0 +1,13 @@
+[Unit]
+Description=VelocityGuard: blok IP yang menyapu banyak domain (>=10 domain/10 dtk, realtime)
+After=network.target csf.service lfd.service
+
+[Service]
+Type=simple
+ExecStart=/usr/local/sbin/velocityguard-sapu-domain --terus
+Restart=always
+RestartSec=5
+Nice=5
+
+[Install]
+WantedBy=multi-user.target

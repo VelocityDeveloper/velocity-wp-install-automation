@@ -48,10 +48,21 @@ def catat():
         b = {'t': now, 'host': srv['host'], 'name': srv['name']}
         if r and r.get('ok'):
             b.update(ist.usage_titik(r))
+            lama = state.get(srv['host']) or {}
+            baru = {'t': now}
             net = r.get('net')
             if net:
-                b.update(ist.usage_net(net, state.get(srv['host']), now, 900))
-                state[srv['host']] = {'t': now, **net}
+                b.update(ist.usage_net(net, lama if 'rx' in lama else None, now, 900))
+                baru.update(net)
+            jiffies = r.get('cpu_jiffies')
+            if jiffies:
+                # 28 Nov 2026: sampel 1 dtk jatuh di detik :00-:03 saat semua cron menit jalan → grafik selalu ±97%.
+                # Rata-rata sejak catatan sebelumnya (±5 mnt); sampel 1 dtk hanya cadangan (catatan pertama/reboot).
+                rata = cpu_rata(jiffies, lama, now, 900)
+                if rata is not None:
+                    b['cpu'] = rata
+                baru['cpu'] = jiffies
+            state[srv['host']] = baru
         else:
             b['ok'] = False  # titik kosong = server tak terjangkau (grafik putus di sini)
         baris.append(json.dumps(b, separators=(',', ':')))
@@ -61,6 +72,17 @@ def catat():
     with BERKAS.open('a') as f:
         f.write('\n'.join(baris) + '\n')
     pangkas(now)
+
+
+def cpu_rata(baru, lama, now, maks_dt):
+    """Persen CPU dari selisih counter /proc/stat terhadap catatan lama; None bila lama tak cocok (reboot/terlalu lama)."""
+    if not lama.get('cpu') or not 0 < now - lama.get('t', 0) <= maks_dt or len(lama['cpu']) != len(baru):
+        return None
+    d = [b - a for a, b in zip(lama['cpu'], baru)]
+    total = sum(d)
+    if min(d) < 0 or total <= 0:
+        return None
+    return round((total - d[3] - (d[4] if len(d) > 4 else 0)) * 100 / total, 1)
 
 
 def pangkas(now):

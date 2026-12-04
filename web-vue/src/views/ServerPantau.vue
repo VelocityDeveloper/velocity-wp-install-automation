@@ -8,7 +8,7 @@ import Ikon from '../components/Ikon.vue'
 import PelakuAkun from '../components/PelakuAkun.vue'
 import { namaAkun } from '../akun.js'
 import { konfirmasi } from '../konfirmasi.js'
-import { kirim, pakaiPolling, waktuLalu } from '../api.js'
+import { kirim, minta, pakaiPolling, waktuLalu } from '../api.js'
 
 const pan = pakaiPolling('/api/servers/pantau', 10000)
 const d = computed(() => pan.data.value || {})
@@ -27,6 +27,9 @@ const judulRapi = (t) => String(t).replace(/(\d+)\.0(?=%|\s|$)/g, '$1')
 const AKSI = {
   blokir_ip: 'Blokir IP 1 jam', hapus_frozen: 'Hapus email frozen', tahan_pengirim: 'Bekukan antrean pengirim',
   lepas_pengirim: 'Lepas antrean pengirim', jalankan_antrean: 'Proses antrean',
+  tahan_akun: 'Tahan akun email', lepas_akun: 'Lepas akun email', ganti_sandi: 'Ganti sandi email',
+  pengamanan_akun: 'Amankan akun dibobol (sandi diganti, info Support)',
+  karantina_masuk: 'Masuk IP karantina spam', karantina_keluar: 'Keluar IP karantina spam',
 }
 const PESAN = {
   invalid_oleh: 'Masuk dulu lewat tombol "Masuk dengan VD.net" — setiap tindakan dicatat atas nama akun Anda.',
@@ -36,17 +39,34 @@ const PESAN = {
   ip_kantor: 'IP kantor tidak boleh diblokir.', ada_di_whitelist: 'IP ada di whitelist server.',
   salin_cadangan_gagal: 'Salinan cadangan gagal dibuat — tidak ada email yang dihapus.',
   forbidden: 'Ditolak: hanya bisa dijalankan dari halaman dashboard ini.', timeout: 'Server tidak menjawab (timeout).',
+  akun_tidak_ada: 'Akun email tidak ada di server ini.', domain_tidak_dikenal: 'Domain akun tidak ada di server ini.',
+  da_menolak: 'DirectAdmin menolak ganti sandi.', hash_tidak_cocok: 'DirectAdmin menerima, tapi sandi baru belum terbaca di passwd — cek manual.',
 }
 const pesan = reactive({ teks: '', galat: false })
 const lapor = (teks, galat = false) => Object.assign(pesan, { teks, galat })
 const angka = (n) => (n == null ? '—' : Number(n).toLocaleString('id-ID'))
 
 const jumlah = (f) => servers.value.reduce((a, s) => a + (s.ok ? (f(s.data) || 0) : 0), 0)
+// Antrean per alasan tunda terakhir (agen: antrean.kelompok). perhatian = butuh tindakan kita; sisanya selesai sendiri.
+const KEL = [
+  { k: 'rate_limit', label: 'Dibatasi penerima (rate limit/reputasi)', warna: 'var(--bahaya)', perhatian: true },
+  { k: 'suspend', label: 'Domain tujuan di-suspend', warna: 'var(--waspada)', perhatian: true },
+  { k: 'lain', label: 'Alasan lain', warna: 'var(--ungu)', perhatian: true },
+  { k: 'tak_terjangkau', label: 'Server tujuan tak terjangkau', warna: 'var(--aksen)' },
+  { k: 'alamat_salah', label: 'Alamat penerima tidak ada', warna: 'var(--ram)' },
+  { k: 'penuh', label: 'Kotak penerima penuh', warna: 'var(--teal)' },
+  { k: 'baru', label: 'Baru, belum dicoba', warna: 'var(--garis-kuat)' },
+  { k: 'bounce', label: 'Bounce sistem <> (terhapus sendiri)', warna: 'var(--garis)' },
+]
+const perhatian = (q) => (q?.kelompok ? KEL.filter((x) => x.perhatian).reduce((a, x) => a + (q.kelompok[x.k] || 0), 0) : null)
+const adaKelompok = computed(() => servers.value.some((s) => s.ok && s.data.email?.antrean?.kelompok))
 // Akun email yang login SMTP sukses dengan pola pelaku (24 jam) dan sandinya belum diganti sesudahnya
 const bobol = (x) => (x?.retas?.akun_bobol || []).filter((a) => !a.ditangani)
 const jamMenit = (t) => (t ? new Date(t * 1000).toLocaleString('id-ID', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '—')
 const ubin = computed(() => ({
-  email: { utama: jumlah((x) => x.email?.antrean?.total), sat: 'pesan di antrean', ket: `${angka(jumlah((x) => x.email?.antrean?.frozen))} frozen · ${angka(jumlah((x) => x.email?.log?.terkirim))} terkirim / 5 mnt` },
+  email: adaKelompok.value
+    ? { utama: jumlah((x) => perhatian(x.email?.antrean)), sat: 'pesan antrean perlu perhatian', ket: `dari ${angka(jumlah((x) => x.email?.antrean?.total))} di antrean · ${angka(jumlah((x) => x.email?.antrean?.kelompok?.bounce))} bounce · ${angka(jumlah((x) => x.email?.log?.terkirim))} terkirim / 5 mnt` }
+    : { utama: jumlah((x) => x.email?.antrean?.total), sat: 'pesan di antrean', ket: `${angka(jumlah((x) => x.email?.antrean?.frozen))} frozen · ${angka(jumlah((x) => x.email?.log?.terkirim))} terkirim / 5 mnt` },
   spam: { utama: jumlah((x) => (x.email?.log?.spam_ditolak || 0) + (x.email?.log?.rbl_ditolak || 0)), sat: 'spam/RBL ditolak / 5 mnt', ket: `${angka(jumlah((x) => x.email?.log?.dilarang_kirim))} kiriman akun ditahan` },
   retas: { utama: jumlah((x) => x.retas?.lfd?.blokir), sat: 'IP diblokir LFD / 5 mnt', ket: `${angka(jumlah((x) => bobol(x).length))} akun email dibobol · ${angka(jumlah((x) => x.retas?.waf?.tolak))} ditolak WAF · ${angka(jumlah((x) => x.email?.log?.auth_gagal))} login email gagal` },
   ddos: { utama: jumlah((x) => x.ddos?.syn_recv), sat: 'koneksi SYN_RECV', ket: `${angka(jumlah((x) => x.ddos?.web))} koneksi web aktif` },
@@ -85,6 +105,56 @@ async function lepas(t) {
   try { await kirim('/api/servers/pantau/lepas', { server: t.host, pengirim: t.target, oleh: namaAkun.value }); lapor('Antrean dilepas.'); pan.muatUlang() }
   catch (e) { lapor(PESAN[e.message] || e.message, true) }
 }
+// Penjaga Akun SMTP: akun ditahan (ACL exim, SMTP luar ditolak, webmail tetap) & ganti sandi + riwayat sandi
+const ditahan = (s, akun) => (s?.data?.retas?.akun_tahan || []).find((x) => x.akun === akun)
+const tahanLain = (s) => (s?.data?.retas?.akun_tahan || []).filter((x) => !(s.data.retas.akun_bobol || []).some((a) => a.akun === x.akun))
+async function akunAksi(s, akun, aksi) {
+  const teks = {
+    tahan: `${akun} di ${s.name}: login SMTP dari luar ditolak dan antreannya dibekukan. Webmail tetap bisa dipakai.`,
+    lepas: `${akun} di ${s.name}: penahanan dicabut, antrean yang dibekukan dikirim lagi. Pastikan sandinya sudah diganti.`,
+    ganti_sandi: `${akun} di ${s.name}: sandi diganti ke sandi acak yang mudah dibaca. Perangkat klien (Outlook/HP) langsung putus sampai sandi baru dimasukkan. Sandi & draf pesan klien tersimpan di "Riwayat ganti sandi".`,
+  }[aksi]
+  if (!await konfirmasi({ judul: `${AKSI[aksi === 'tahan' ? 'tahan_akun' : aksi === 'lepas' ? 'lepas_akun' : 'ganti_sandi']}?`, teks, tombol: aksi === 'ganti_sandi' ? 'Ganti sandi' : aksi === 'tahan' ? 'Tahan' : 'Lepas', kelas: aksi === 'lepas' ? '' : 'bahaya' })) return
+  sedang[s.host + akun] = true
+  try {
+    const r = await kirim('/api/servers/pantau/akun', { server: s.host, akun, aksi, oleh: namaAkun.value })
+    if (aksi === 'ganti_sandi') { lapor(`Sandi ${akun} sudah diganti. Sandi & draf pesan klien ada di "Riwayat ganti sandi" di bawah.`); await muatSandi(r.akun) }
+    else lapor(aksi === 'tahan' ? `${akun} ditahan.` : `${akun} dilepas.`)
+    pan.muatUlang()
+  } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sedang[s.host + akun] = false }
+}
+// IP Karantina Spam: pengirim berriwayat spam keluar lewat IP khusus per server
+const kar = computed(() => d.value.karantina || { server: [] })
+const tgl = (t) => (t ? new Date(t * 1000).toLocaleDateString('id-ID', { day: 'numeric', month: 'short' }) : '—')
+const karBaru = reactive({})
+async function karAksi(k, kunci, aksi) {
+  kunci = (kunci || '').trim()
+  if (!kunci) return
+  const teks = aksi === 'tambah'
+    ? `Email dari ${kunci} di ${k.server} akan keluar lewat ${k.ip} selama ${kar.value.hari} hari. Isi domain saja (tanpa @) untuk semua alamat di domain itu.`
+    : `${kunci} di ${k.server} kembali memakai IP biasa.`
+  if (!await konfirmasi({ judul: aksi === 'tambah' ? 'Masukkan ke IP karantina?' : 'Lepas dari IP karantina?', teks, tombol: aksi === 'tambah' ? 'Masukkan' : 'Lepas' })) return
+  sedang['kar' + k.host + kunci] = true
+  try {
+    await kirim('/api/servers/pantau/karantina', { server: k.host, kunci, aksi, oleh: namaAkun.value })
+    lapor(aksi === 'tambah' ? `${kunci} masuk karantina.` : `${kunci} dilepas dari karantina.`)
+    if (aksi === 'tambah') karBaru[k.host] = ''
+    pan.muatUlang()
+  } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sedang['kar' + k.host + kunci] = false }
+}
+const sandi = reactive({ buka: false, daftar: [], lihat: {}, memuat: false })
+async function muatSandi(tampil) {
+  sandi.memuat = true
+  try {
+    sandi.daftar = (await minta('/api/servers/pantau/sandi')).sandi
+    sandi.buka = true
+    if (tampil) sandi.lihat[sandi.daftar.find((x) => x.akun === tampil)?.t + tampil] = true
+  } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sandi.memuat = false }
+}
+async function salin(teks, apa) {
+  try { await navigator.clipboard.writeText(teks); lapor(`${apa} disalin.`) } catch { lapor('Gagal menyalin — pilih teksnya lalu salin manual.', true) }
+}
+
 async function periksaSekarang() {
   try { await kirim('/api/servers/pantau/aksi', { server: servers.value[0]?.host, aksi: 'periksa', oleh: namaAkun.value }); lapor('Pemeriksaan dimulai, data diperbarui dalam ±10 detik.') }
   catch (e) { lapor(PESAN[e.message] || e.message, true) }
@@ -113,7 +183,7 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
     <header class="kepala-halaman">
       <div>
         <h1>Pantauan Realtime</h1>
-        <p class="redup">Antrean email, spam, percobaan peretasan, DDoS, dan kesehatan sistem semua server dalam satu panel. Diperiksa tiap {{ d.interval || 30 }} dtk, angka = jendela {{ (d.jendela || 300) / 60 }} menit terakhir. Tindakan tidak otomatis: setiap tombol menyebut dampaknya dan efeknya diukur ulang.</p>
+        <p class="redup">Antrean email, spam, percobaan peretasan, DDoS, dan kesehatan sistem semua server dalam satu panel. Diperiksa tiap {{ d.interval || 30 }} dtk, angka = jendela {{ (d.jendela || 300) / 60 }} menit terakhir. Tindakan tidak otomatis (kecuali penahanan akun email dibobol): setiap tombol menyebut dampaknya dan efeknya diukur ulang.</p>
       </div>
       <div class="kepala-aksi">
         <span class="langsung" :class="{ basi: baru && Date.now() / 1000 - baru > 120 }"><i></i>{{ baru ? `diperbarui ${waktuLalu(baru)}` : 'menunggu data…' }}</span>
@@ -186,7 +256,7 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
                   @click="pilih = pilih === s.host ? '' : s.host" @keydown.enter="pilih = pilih === s.host ? '' : s.host">
                 <td><b>{{ s.name }}</b><span class="kecil">{{ s.ok ? waktuLalu(s.data.t) : `gagal: ${s.error}` }}</span></td>
                 <template v-if="s.ok">
-                  <td><span class="titik" :class="WARNA[s.status.email]"></span><template v-if="s.data.email?.antrean?.ada">{{ angka(s.data.email.antrean.total) }} pesan</template><span v-else class="redup">tanpa email</span><span class="kecil">{{ s.data.email?.antrean?.ada ? `${angka(s.data.email.antrean.frozen)} frozen` : '' }}</span></td>
+                  <td><span class="titik" :class="WARNA[s.status.email]"></span><template v-if="s.data.email?.antrean?.ada">{{ angka(s.data.email.antrean.total) }} pesan</template><span v-else class="redup">tanpa email</span><span class="kecil">{{ !s.data.email?.antrean?.ada ? '' : s.data.email.antrean.kelompok ? `${angka(perhatian(s.data.email.antrean))} perlu perhatian · ${angka(s.data.email.antrean.kelompok.bounce || 0)} bounce` : `${angka(s.data.email.antrean.frozen)} frozen` }}</span></td>
                   <td><span class="titik" :class="WARNA[s.status.spam]"></span>{{ angka((s.data.email?.log?.spam_ditolak || 0) + (s.data.email?.log?.rbl_ditolak || 0)) }} ditolak<span class="kecil">{{ angka(s.data.email?.log?.dilarang_kirim || 0) }} kiriman ditahan</span></td>
                   <td><span class="titik" :class="WARNA[s.status.retas]"></span>{{ angka(s.data.retas.lfd.blokir) }} diblokir<span class="kecil">{{ angka(s.data.retas.waf.tolak) }} WAF{{ s.data.email?.log ? ` · ${angka(s.data.email.log.auth_gagal)} login gagal` : '' }}{{ bobol(s.data).length ? ` · ${bobol(s.data).length} akun email dibobol` : '' }}</span></td>
                   <td><span class="titik" :class="WARNA[s.status.ddos]"></span>{{ angka(s.data.ddos.syn_recv) }} SYN<span class="kecil">{{ angka(s.data.ddos.web) }} koneksi web{{ s.lonjakan?.length ? ` · ${s.lonjakan.length} lonjakan` : '' }}</span></td>
@@ -196,6 +266,35 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
               </tr>
             </tbody>
           </table>
+        </div>
+      </section>
+
+      <!-- IP Karantina Spam -->
+      <section class="kartu" aria-labelledby="judul-karantina">
+        <div class="kartu-judul"><h2 id="judul-karantina"><Ikon nama="peringatan" :ukuran="16" /> IP karantina spam</h2>
+          <span class="redup kecil-teks">Akun berriwayat spam keluar lewat IP ini {{ kar.hari }} hari sejak kejadian terakhir · dicek {{ kar.t ? waktuLalu(kar.t) : '—' }}{{ kar.error ? ` · galat: ${kar.error}` : '' }}</span></div>
+        <div class="kar-kisi">
+          <div v-for="k in kar.server" :key="k.host" class="kar">
+            <h3>{{ k.server }} <code>{{ k.ip }}</code>
+              <span class="lencana" :class="k.ptr_cocok ? 'hijau' : 'merah'" :title="`PTR sekarang: ${k.ptr || '—'} · seharusnya ${k.ptr_harus}`">{{ k.ptr_cocok ? `PTR ${k.ptr}` : 'PTR belum cocok' }}</span>
+              <span class="lencana" :class="k.blacklist.length ? 'merah' : 'hijau'" :title="k.tak_bisa_cek.length ? `Tidak bisa dicek dari server: ${k.tak_bisa_cek.join(', ')}` : ''">{{ k.blacklist.length ? `blacklist: ${k.blacklist.join(', ')}` : 'tidak di blacklist' }}</span></h3>
+            <p v-if="!k.ptr_cocok" class="kecil merah-teks">Belum aktif: PTR {{ k.ip }} masih {{ k.ptr || '—' }}, harus {{ k.ptr_harus }} (minta ganti ke datacenter). Daftar tetap dikumpulkan dan langsung dipakai begitu PTR cocok.</p>
+            <p class="kecil">Kirim lewat IP ini 24 jam: <b>{{ angka(k.kirim.terkirim) }}</b> terkirim · {{ angka(k.kirim.gagal) }} gagal · {{ angka(k.kirim.tunda) }} tunda</p>
+            <ul class="top bobol">
+              <li v-for="a in k.akun" :key="a.kunci">
+                <span class="titik" :class="a.aktif ? 'ungu' : 'abu'"></span><code class="putus">{{ a.kunci }}</code>
+                <span class="kecil">{{ a.alasan }} · sejak {{ tgl(a.sejak) }} · keluar {{ tgl(a.keluar) }}{{ k.pengirim[a.kunci] ? ` · ${k.pengirim[a.kunci]} terkirim 24 jam` : '' }}{{ a.aktif ? '' : ' · belum aktif' }}</span>
+                <span class="tombol-akun"><button type="button" class="tombol kecil garis" :disabled="sedang['kar' + k.host + a.kunci]" @click="karAksi(k, a.kunci, 'lepas')">Lepas</button></span>
+              </li>
+              <li v-if="!k.akun.length" class="redup">— belum ada akun</li>
+            </ul>
+            <form class="kar-tambah" @submit.prevent="karAksi(k, karBaru[k.host], 'tambah')">
+              <label :for="'kar-' + k.host" class="kecil">Tambah akun / domain</label>
+              <input :id="'kar-' + k.host" v-model="karBaru[k.host]" type="text" placeholder="nama@domain.com atau domain.com" autocomplete="off">
+              <button type="submit" class="tombol kecil garis" :disabled="!karBaru[k.host]">Tambah</button>
+            </form>
+          </div>
+          <p v-if="!kar.server.length" class="redup">Menunggu data…</p>
         </div>
       </section>
 
@@ -216,6 +315,26 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
               <dt>Frozen</dt><dd>{{ angka(srv.data.email.antrean.frozen) }} ({{ angka(srv.data.email.antrean.frozen_24j) }} ≥24 jam)</dd>
               <dt>5 menit</dt><dd>{{ angka(srv.data.email.log?.masuk) }} masuk · {{ angka(srv.data.email.log?.terkirim) }} terkirim · {{ angka(srv.data.email.log?.bounce) }} bounce · {{ angka(srv.data.email.log?.tunda) }} tunda</dd>
             </dl>
+            <template v-if="srv.data.email.antrean.kelompok">
+              <h4>Antrean per alasan tunda</h4>
+              <div class="bar-kel" role="img" :aria-label="KEL.filter((x) => srv.data.email.antrean.kelompok[x.k]).map((x) => `${x.label} ${srv.data.email.antrean.kelompok[x.k]}`).join(', ')">
+                <span v-for="x in KEL.filter((x) => srv.data.email.antrean.kelompok[x.k])" :key="x.k"
+                      :style="{ flex: srv.data.email.antrean.kelompok[x.k], background: x.warna }"></span>
+              </div>
+              <ul class="top kel">
+                <li v-for="x in KEL.filter((x) => srv.data.email.antrean.kelompok[x.k])" :key="x.k">
+                  <details>
+                    <summary><span class="swatch" :style="{ background: x.warna }"></span>
+                      <span :class="{ 'merah-teks': x.perhatian }">{{ x.label }}</span> <b>{{ angka(srv.data.email.antrean.kelompok[x.k]) }}</b></summary>
+                    <ul class="contoh">
+                      <li v-for="(c, i) in srv.data.email.antrean.kelompok_contoh?.[x.k] || []" :key="i">
+                        <code class="putus">{{ c.dari }}</code> → <code class="putus">{{ c.ke || '—' }}</code> · {{ c.jam }} jam
+                        <span class="kecil">{{ c.alasan || 'belum ada percobaan kirim' }}</span></li>
+                    </ul>
+                  </details>
+                </li>
+              </ul>
+            </template>
             <h4>Pengirim terbanyak di antrean</h4>
             <ul class="top"><li v-for="p in srv.data.email.antrean.pengirim" :key="p.k"><code class="putus">{{ p.k }}</code> <b>{{ p.n }}</b></li></ul>
             <h4>Akun pengirim / 5 mnt</h4>
@@ -235,14 +354,27 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
             <ul class="top"><li v-for="p in srv.data.retas.waf.aturan" :key="p.k"><code>{{ p.k }}</code> <b>{{ p.n }}</b></li><li v-if="!srv.data.retas.waf.aturan.length" class="redup">—</li></ul>
             <h4>IP login email gagal</h4>
             <ul class="top"><li v-for="p in srv.data.email?.auth_ip || []" :key="p.k"><code>{{ p.k }}</code> <b>{{ p.n }}</b></li><li v-if="!srv.data.email?.auth_ip?.length" class="redup">—</li></ul>
-            <h4>Akun email dibobol · 24 jam</h4>
+            <h4>Akun email dibobol · 24 jam <span class="lencana" :class="srv.data.retas.akun_mode === 'catat' ? 'abu' : 'hijau'" :title="{ ganti_sandi: 'Akun bahaya: sandi diganti otomatis, antrean dibekukan, IP diblokir 24 jam; sandi baru dikirim ke grup Notif support', tahan: 'Akun bahaya ditahan otomatis, dilepas otomatis begitu sandi diganti', catat: 'Akun bahaya hanya dicatat & dinotif Telegram, belum ditahan otomatis' }[srv.data.retas.akun_mode]">{{ { ganti_sandi: 'ganti sandi otomatis', tahan: 'tahan otomatis', catat: 'mode catat' }[srv.data.retas.akun_mode] }}</span></h4>
             <ul class="top bobol">
               <li v-for="a in srv.data.retas.akun_bobol || []" :key="a.akun">
                 <span class="titik" :class="a.ditangani ? 'hijau' : WARNA[a.status]"></span><code class="putus">{{ a.akun }}</code>
                 <span class="kecil">{{ a.alasan }} · {{ angka(a.pesan) }} login dari {{ angka(a.ip) }} IP ({{ a.negara.map((n) => n.k).join(', ') }}) · terakhir {{ jamMenit(a.terakhir) }}</span>
-                <span class="kecil" :class="a.ditangani ? '' : 'merah-teks'">{{ a.ditangani ? `Sandi diganti ${jamMenit(a.sandi_diganti)}` : 'Sandi belum diganti sesudah login terakhir' }}</span>
+                <span class="kecil" :class="a.ditangani ? '' : 'merah-teks'">{{ a.ditangani ? `Sandi diganti ${jamMenit(a.sandi_diganti)}` : 'Sandi belum diganti sesudah login terakhir' }}{{ ditahan(srv, a.akun) ? ` · DITAHAN sejak ${jamMenit(ditahan(srv, a.akun).t)}` : '' }}</span>
+                <span class="tombol-akun">
+                  <button v-if="!a.ditangani" type="button" class="tombol kecil bahaya" :disabled="sedang[srv.host + a.akun]" @click="akunAksi(srv, a.akun, 'ganti_sandi')">Ganti sandi</button>
+                  <button v-if="ditahan(srv, a.akun)" type="button" class="tombol kecil garis" :disabled="sedang[srv.host + a.akun]" @click="akunAksi(srv, a.akun, 'lepas')">Lepas</button>
+                  <button v-else-if="!a.ditangani" type="button" class="tombol kecil garis" :disabled="sedang[srv.host + a.akun]" @click="akunAksi(srv, a.akun, 'tahan')">Tahan</button>
+                </span>
               </li>
-              <li v-if="!srv.data.retas.akun_bobol?.length" class="redup">— (diperbarui tiap 5 menit)</li>
+              <li v-for="x in tahanLain(srv)" :key="'t' + x.akun">
+                <span class="titik merah"></span><code class="putus">{{ x.akun }}</code>
+                <span class="kecil">DITAHAN sejak {{ jamMenit(x.t) }} · {{ x.alasan }}</span>
+                <span class="tombol-akun">
+                  <button type="button" class="tombol kecil bahaya" :disabled="sedang[srv.host + x.akun]" @click="akunAksi(srv, x.akun, 'ganti_sandi')">Ganti sandi</button>
+                  <button type="button" class="tombol kecil garis" :disabled="sedang[srv.host + x.akun]" @click="akunAksi(srv, x.akun, 'lepas')">Lepas</button>
+                </span>
+              </li>
+              <li v-if="!srv.data.retas.akun_bobol?.length && !tahanLain(srv).length" class="redup">— (diperbarui tiap 5 menit)</li>
             </ul>
           </div>
           <div>
@@ -270,6 +402,31 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
         </div>
       </section>
 
+      <!-- Riwayat ganti sandi akun email (sandi disembunyikan sampai diklik "Lihat") -->
+      <section class="kartu" aria-labelledby="judul-sandi">
+        <div class="kartu-judul"><h2 id="judul-sandi"><Ikon nama="kunci" :ukuran="16" /> Riwayat ganti sandi email</h2>
+          <button type="button" class="tombol kecil garis" :disabled="sandi.memuat" @click="sandi.buka ? (sandi.buka = false) : muatSandi()">{{ sandi.buka ? 'Sembunyikan' : sandi.memuat ? 'Memuat…' : 'Tampilkan' }}</button></div>
+        <template v-if="sandi.buka">
+          <p v-if="!sandi.daftar.length" class="redup">Belum ada sandi yang diganti.</p>
+          <div v-else class="tabel-wadah">
+            <table class="tabel">
+              <thead><tr><th scope="col">Waktu</th><th scope="col">Server</th><th scope="col">Akun</th><th scope="col">Sandi baru</th><th scope="col">Oleh</th><th scope="col"><span class="sr">Aksi</span></th></tr></thead>
+              <tbody>
+                <tr v-for="x in sandi.daftar" :key="x.t + x.akun">
+                  <td>{{ jamMenit(x.t) }}</td>
+                  <td>{{ x.server }}</td>
+                  <td><code class="putus">{{ x.akun }}</code><span v-if="!x.ok" class="kecil merah-teks">cek manual: {{ x.error }}</span></td>
+                  <td><code v-if="sandi.lihat[x.t + x.akun]" class="sandi">{{ x.sandi }}</code><button v-else type="button" class="tombol kecil garis" @click="sandi.lihat[x.t + x.akun] = true">Lihat</button></td>
+                  <td>{{ x.oleh }}</td>
+                  <td class="tombol-akun"><button type="button" class="tombol kecil garis" @click="salin(x.sandi, 'Sandi')">Salin sandi</button>
+                    <button v-if="x.draf" type="button" class="tombol kecil garis" @click="salin(x.draf, 'Draf pesan klien')">Salin draf klien</button></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </template>
+      </section>
+
       <!-- Riwayat tindakan + efek terukur -->
       <section class="kartu" aria-labelledby="judul-riwayat">
         <div class="kartu-judul"><h2 id="judul-riwayat"><Ikon nama="dokumen" :ukuran="16" /> Riwayat tindakan & efeknya</h2></div>
@@ -282,7 +439,7 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
                 <td>{{ jam(t.t) }}<span class="kecil">{{ waktuLalu(t.t) }}</span></td>
                 <td>{{ t.server }}</td>
                 <td><b>{{ AKSI[t.aksi] || t.aksi }}</b> <code v-if="t.target && t.target !== 'semua'" class="putus">{{ t.target }}</code>
-                  <span class="kecil">{{ t.ok ? (t.jumlah != null ? `${t.jumlah} pesan` : 'berhasil') : `gagal: ${t.error}` }}{{ t.cadangan ? ` · cadangan ${t.cadangan}` : '' }}</span></td>
+                  <span class="kecil">{{ t.ok == null ? `belum ditahan${t.alasan ? ` · ${t.alasan}` : ''}` : t.ok ? (t.jumlah != null ? `${t.jumlah} pesan` : 'berhasil') : `gagal: ${t.error || 'tanpa keterangan'}` }}{{ t.cadangan ? ` · cadangan ${t.cadangan}` : '' }}</span></td>
                 <td>
                   <template v-if="t.sebelum != null">{{ angka(t.sebelum) }} → {{ t.sesudah != null ? angka(t.sesudah) : 'mengukur…' }}
                     <span v-if="selisih(t) != null" class="lencana" :class="selisih(t) < 0 ? 'hijau' : selisih(t) > 0 ? 'merah' : 'abu'">{{ selisih(t) > 0 ? '+' : '' }}{{ angka(selisih(t)) }}</span>
@@ -290,7 +447,8 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
                   <span v-else class="redup">—</span>
                 </td>
                 <td>{{ t.oleh }}</td>
-                <td><button v-if="t.aksi === 'tahan_pengirim' && t.ok" type="button" class="tombol kecil garis" @click="lepas(t)">Lepas</button></td>
+                <td><button v-if="t.aksi === 'tahan_pengirim' && t.ok" type="button" class="tombol kecil garis" @click="lepas(t)">Lepas</button>
+                  <span v-if="t.mode === 'catat'" class="kecil">mode catat</span></td>
               </tr>
             </tbody>
           </table>
@@ -316,6 +474,14 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
 .ubin.bahaya { border-color: rgba(255, 107, 107, .55); }
 .ubin-kepala { display: flex; align-items: center; gap: 6px; font-size: 13px; color: var(--teks-2); }
 .ubin-kepala .lencana { margin-left: auto; }
+.kar-kisi { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 16px; }
+.kar { min-width: 0; display: grid; gap: 6px; align-content: start; }
+.kar h3 { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin: 0; }
+.kar p { margin: 0; }
+.kar-tambah { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.kar-tambah label { flex-basis: 100%; }
+.kar-tambah input { flex: 1 1 200px; min-width: 0; }
+.titik.ungu { background: #8b5cf6; } .titik.abu { background: #94a3b8; }
 .ubin-angka { font-size: 26px; font-variant-numeric: tabular-nums; color: var(--teks-kuat); margin-top: 6px; }
 .blok { display: block; }
 .dua-kolom { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr)); gap: 18px; align-items: start; }
@@ -342,6 +508,14 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
 .hitung { font-size: 12px; background: var(--aksen-lembut); color: var(--aksen-terang); border-radius: 99px; padding: 1px 8px; margin-left: 4px; }
 .titik { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
 .titik.hijau { background: var(--baik); } .titik.kuning { background: var(--waspada); } .titik.merah { background: var(--bahaya); }
+.bar-kel { display: flex; gap: 2px; height: 10px; border-radius: 99px; overflow: hidden; margin: 4px 0 8px; }
+.bar-kel span { min-width: 3px; }
+.top.kel li { display: block; }
+.top.kel summary { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.top.kel summary b { margin-left: auto; font-variant-numeric: tabular-nums; }
+.swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+.contoh { list-style: none; margin: 4px 0 6px; padding-left: 16px; display: grid; gap: 4px; }
+.contoh .kecil { display: block; color: var(--teks-3); font-size: 12px; }
 .bisa-klik { cursor: pointer; }
 .bisa-klik:hover, .bisa-klik.terpilih { background: var(--sorot); }
 .bisa-klik:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: -2px; }
@@ -363,7 +537,10 @@ const jam = (t) => (t ? new Date(t * 1000).toLocaleTimeString('id-ID', { hour: '
 .top.bobol { gap: 8px; }
 .top.bobol li { display: block; }
 .top.bobol .kecil { display: block; padding-left: 14px; color: var(--teks-3); font-size: 12px; }
-.top.bobol .merah-teks { color: var(--bahaya); }
+.top.bobol .merah-teks, .merah-teks { color: var(--bahaya); }
+.tombol-akun { display: flex; flex-wrap: wrap; gap: 6px; padding-left: 14px; margin-top: 4px; }
+td.tombol-akun { padding-left: 0; }
+.sandi { font-size: 14px; letter-spacing: .02em; user-select: all; }
 .sinyal-judul { overflow-wrap: break-word; word-break: normal; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 </style>

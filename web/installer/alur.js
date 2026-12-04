@@ -486,7 +486,7 @@
       { id: 'maintOn', kol: 26, jalur: 2, nama: 'Maintenance mode', ket0: 'halaman perawatan', mulai: /\] Maintenance mode/,
         selesai: /maintenance: maintenance_(enabled|active|skip)/,
         aktif: c => dan(hanyaMode('apply')(c), (c.maintLewat ?? c.custom) === null ? null : !(c.maintLewat ?? c.custom)) },
-      { id: 'selesai', kol: 27, jalur: 1, nama: 'Selesai', mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: /, gagal: /\] FAILED: /, aktif: tanpaDry },
+      { id: 'selesai', kol: 27, jalur: 1, nama: 'Selesai', ket0: 'laporan Telegram; project DP juga ke PM', mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: /, gagal: /\] FAILED: /, aktif: tanpaDry },
       // Redesign situs lama (scripts/redesign + installer-runner INSTALL_MODE=redesign, keputusan user
       // 2026-09-29): salinan <domain>/new atau staging sudah dibuat `redesign siapkan`; desain FSE baru
       // mengikuti referensi subfolder "redesign <domain>", konten lama tetap, beranda baru.
@@ -537,17 +537,21 @@
         mulai: /\] Redesign: halaman depan/, selesai: /redesign: rapikan: URL lama/, gagal: /redesign: GAGAL rapikan|halaman depan dikembalikan_lama/,
         ketHasil: t => { const m = /redesign: rapikan: URL lama (\d+\/\d+) hidup/.exec(t); return m ? 'URL lama ' + m[1] + ' hidup' : null; },
         aktif: hanyaMode('redesign') },
-      { id: 'rdAgen', kol: 12, jalur: 7, nama: 'Agen desain Claude', ket0: 'beranda & halaman semirip referensi',
+      { id: 'rdLogo', kol: 12, jalur: 7, nama: 'Logo', ket0: 'logo klien dulu; tidak ada → logo contoh AI sesuai materi',
+        mulai: /\] Redesign: logo/, selesai: /redesign: logo: (terpasang|salinan sudah punya)/, gagal: /redesign: logo: logo contoh gagal|redesign: GAGAL logo/,
+        ketHasil: t => /redesign: logo: salinan sudah punya/.test(t) ? 'logo lama dipertahankan' : /redesign: logo: logo klien/.test(t) ? 'logo klien' : /\(contoh\)/.test(t) ? 'logo contoh AI' : null,
+        aktif: hanyaMode('redesign') },
+      { id: 'rdAgen', kol: 13, jalur: 7, nama: 'Agen desain Claude', ket0: 'beranda & halaman semirip referensi',
         mulai: /\] Redesign: desain diambil alih agen Claude/, selesai: SELESAI_AGEN, ketHasil: hasilAgen,
         aktif: c => dan(hanyaMode('redesign')(c), c.rdAgen) },
-      { id: 'rdVisual', kol: 13, jalur: 7, nama: 'Cek visual', ket0: 'screenshot desktop & HP',
+      { id: 'rdVisual', kol: 14, jalur: 7, nama: 'Cek visual', ket0: 'screenshot desktop & HP',
         mulai: /\] Redesign: cek visual/, selesai: /qa_result:/, aktif: hanyaMode('redesign') },
-      { id: 'rdQa', kol: 14, jalur: 7, nama: 'Pemeriksaan akhir', ket0: 'menu, konten, tautan', mulai: /qa_result:/, selesai: /qa_result:/,
+      { id: 'rdQa', kol: 15, jalur: 7, nama: 'Pemeriksaan akhir', ket0: 'menu, konten, tautan', mulai: /qa_result:/, selesai: /qa_result:/,
         aktif: hanyaMode('redesign') },
-      { id: 'rdLaporan', kol: 15, jalur: 7, nama: 'Laporan Telegram', ket0: 'link + login WP, tanpa tombol',
+      { id: 'rdLaporan', kol: 16, jalur: 7, nama: 'Laporan Telegram', ket0: 'link + login WP, tanpa tombol',
         mulai: /\] Redesign: laporan Telegram/, selesai: /redesign: laporan: terkirim/, gagal: /redesign: laporan: (token|salinan)/,
         aktif: hanyaMode('redesign') },
-      { id: 'rdSelesai', kol: 16, jalur: 7, nama: 'Redesign siap dicek', ket0: 'pindah ke live lewat permintaan terpisah',
+      { id: 'rdSelesai', kol: 17, jalur: 7, nama: 'Redesign siap dicek', ket0: 'pindah ke live lewat permintaan terpisah',
         mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: REDESIGN_SIAP/, gagal: /\] FAILED: /, aktif: hanyaMode('redesign') },
       // Trap EXIT runner (juga saat run gagal): berkas milik root dari WP-CLI dikembalikan ke user situs,
       // supaya pasang plugin/tema dari wp-admin tidak gagal (scripts/pemilik_wp.py, 2026-09-18).
@@ -615,9 +619,9 @@
       ['rdCadangan', 'rdSalinan', 'WordPress'], ['rdCadangan', 'rdWpBaru', 'bukan WP', c => dan(hanyaMode('redesign')(c), c.rdTerjangkau, c.rdWpBaru)],
       ['rdPublik', 'rdWpBaru'], ['rdSalinan', 'rdPersiapan'], ['rdWpBaru', 'rdPersiapan'],
       ['rdPersiapan', 'rdReferensi'], ['rdReferensi', 'rdTema'],
-      ['rdTema', 'rdFoto'], ['rdFoto', 'rdIsi'], ['rdIsi', 'rdRapikan'],
-      ['rdRapikan', 'rdAgen', 'referensi ada'],
-      ['rdRapikan', 'rdVisual', 'tanpa referensi', c => dan(hanyaMode('redesign')(c), c.rdAgen === null ? null : !c.rdAgen)],
+      ['rdTema', 'rdFoto'], ['rdFoto', 'rdIsi'], ['rdIsi', 'rdRapikan'], ['rdRapikan', 'rdLogo'],
+      ['rdLogo', 'rdAgen', 'referensi ada'],
+      ['rdLogo', 'rdVisual', 'tanpa referensi', c => dan(hanyaMode('redesign')(c), c.rdAgen === null ? null : !c.rdAgen)],
       ['rdAgen', 'rdVisual'], ['rdVisual', 'rdQa'], ['rdQa', 'rdLaporan'], ['rdLaporan', 'rdSelesai'], ['rdSelesai', 'pemilik'],
     ];
     const IKON_ALUR = { selesai: '✓', berjalan: '●', gagal: '✗', dilewati: '-', menunggu: '○', cabang: '·' };
@@ -787,7 +791,9 @@
 
     function renderAlur(wadah, row, opsi = {}) {
       const kanvasLama = wadah.querySelector('.alur-kanvas');
-      const gulirLama = kanvasLama ? kanvasLama.scrollLeft : null;
+      const gulirLama = kanvasLama ? { x: kanvasLama.scrollLeft, y: kanvasLama.scrollTop } : null;
+      // Zoom (opsi.zoom, dipakai BaganAlur.vue): skala disimpan di wadah supaya bertahan saat bagan digambar ulang.
+      const z = opsi.zoom ? (wadah._zoom || 1) : 1;
       wadah._row = row;
       const a = hitungAlur(row);
       const t = tataLetak();
@@ -840,20 +846,98 @@
           + `<div class="node-sub" title="${esc(sub)}">${esc(sub)}</div></li>`;
       }).join('');
 
+      const alatZoom = !opsi.zoom ? '' : '<div class="alur-zoom" role="toolbar" aria-label="Zoom bagan">'
+        + '<button type="button" data-zoom="keluar" title="Perkecil (−)" aria-label="Perkecil">−</button>'
+        + `<button type="button" data-zoom="reset" class="alur-zoom-nilai" title="Kembali ke 100% (0)" aria-label="Kembali ke 100%">${Math.round(z * 100)}%</button>`
+        + '<button type="button" data-zoom="masuk" title="Perbesar (+)" aria-label="Perbesar">+</button>'
+        + '<button type="button" data-zoom="pas" title="Muat seluruh bagan" aria-label="Muat seluruh bagan">Pas</button></div>';
       wadah.innerHTML = meta + logBaris + catatan
-        + `<div class="alur-kanvas" tabindex="0" role="group" aria-label="Bagan alur installer ${esc(row.domain || '')}. Geser ke samping untuk melihat semua langkah.">`
-        + `<div class="alur-isi" style="width:${t.lebar}px;height:${t.tinggi}px"><svg width="${t.lebar}" height="${t.tinggi}" aria-hidden="true">${garis}</svg>`
-        + `<ol class="alur-simpul">${simpulHtml}</ol></div></div>`
+        + `<div class="alur-bingkai">${alatZoom}`
+        + `<div class="alur-kanvas" tabindex="0" role="group" aria-label="Bagan alur installer ${esc(row.domain || '')}. Geser untuk melihat semua langkah${opsi.zoom ? ', Ctrl + scroll atau tombol + / − untuk zoom' : ''}.">`
+        + `<div class="alur-ukur" style="width:${t.lebar * z}px;height:${t.tinggi * z}px">`
+        + `<div class="alur-isi" style="width:${t.lebar}px;height:${t.tinggi}px;transform-origin:0 0;transform:scale(${z})"><svg width="${t.lebar}" height="${t.tinggi}" aria-hidden="true">${garis}</svg>`
+        + `<ol class="alur-simpul">${simpulHtml}</ol></div></div></div></div>`
         + '<p class="flow-legenda"><span>✓ selesai</span><span>● berjalan</span><span>✗ gagal</span><span>- dilewati</span>'
-        + '<span>· tidak dilalui (cabang lain)</span><span>geser bagan ke samping untuk langkah berikutnya</span></p>';
+        + `<span>· tidak dilalui (cabang lain)</span><span>${opsi.zoom ? 'geser bagan dengan mouse · Ctrl + scroll / cubit untuk zoom' : 'geser bagan ke samping untuk langkah berikutnya'}</span></p>`;
       const kanvas = wadah.querySelector('.alur-kanvas');
+      wadah._ukuran = { lebar: t.lebar, tinggi: t.tinggi };
       pasangGeser(kanvas);
+      if (opsi.zoom) pasangZoom(wadah, kanvas);
       // Gulir ke langkah yang sedang aktif; posisi geser pengguna dipertahankan selama langkah aktifnya sama.
       const fokus = a.simpul.find(s => s.status === 'berjalan') || a.simpul.find(s => s.status === 'gagal')
         || a.simpul.filter(s => s.status === 'selesai' && !s.cek).sort((p, q) => q.kol - p.kol)[0] || a.simpul[0];
-      if (gulirLama !== null && wadah._fokus === fokus.id) kanvas.scrollLeft = gulirLama;
-      else kanvas.scrollLeft = Math.max(0, t.x[fokus.kol] + t.lebarKol[fokus.kol] / 2 - kanvas.clientWidth / 2);
+      if (gulirLama !== null && wadah._fokus === fokus.id) { kanvas.scrollLeft = gulirLama.x; kanvas.scrollTop = gulirLama.y; }
+      else kanvas.scrollLeft = Math.max(0, (t.x[fokus.kol] + t.lebarKol[fokus.kol] / 2) * z - kanvas.clientWidth / 2);
       wadah._fokus = fokus.id;
+    }
+
+    const ZOOM_MIN = 0.1, ZOOM_MAKS = 2.5;
+    // Ubah skala tanpa menggambar ulang; titik (ax, ay) di layar kanvas tetap di tempat (bawaan: tengah kanvas).
+    function aturZoom(wadah, zBaru, ax, ay) {
+      const kanvas = wadah.querySelector('.alur-kanvas'), ukur = wadah.querySelector('.alur-ukur'), isi = wadah.querySelector('.alur-isi');
+      if (!kanvas || !ukur || !isi || !wadah._ukuran) return;
+      const zLama = wadah._zoom || 1;
+      zBaru = Math.min(ZOOM_MAKS, Math.max(ZOOM_MIN, Math.round(zBaru * 100) / 100));
+      if (zBaru === zLama) return;
+      if (ax == null) { ax = kanvas.clientWidth / 2; ay = kanvas.clientHeight / 2; }
+      const px = (kanvas.scrollLeft + ax) / zLama, py = (kanvas.scrollTop + ay) / zLama;
+      wadah._zoom = zBaru;
+      ukur.style.width = wadah._ukuran.lebar * zBaru + 'px';
+      ukur.style.height = wadah._ukuran.tinggi * zBaru + 'px';
+      isi.style.transform = `scale(${zBaru})`;
+      kanvas.scrollLeft = px * zBaru - ax;
+      kanvas.scrollTop = py * zBaru - ay;
+      const nilai = wadah.querySelector('.alur-zoom-nilai');
+      if (nilai) nilai.textContent = Math.round(zBaru * 100) + '%';
+    }
+    const zoomPas = (wadah, kanvas) => Math.min(1, (kanvas.clientWidth - 2) / wadah._ukuran.lebar);
+
+    function pasangZoom(wadah, kanvas) {
+      const alat = wadah.querySelector('.alur-zoom');
+      alat?.addEventListener('click', e => {
+        const b = e.target.closest('button[data-zoom]');
+        if (!b) return;
+        const z = wadah._zoom || 1, aksi = b.dataset.zoom;
+        if (aksi === 'masuk') aturZoom(wadah, z * 1.25);
+        else if (aksi === 'keluar') aturZoom(wadah, z / 1.25);
+        else if (aksi === 'reset') aturZoom(wadah, 1);
+        else if (aksi === 'pas') { aturZoom(wadah, zoomPas(wadah, kanvas), 0, 0); kanvas.scrollLeft = 0; kanvas.scrollTop = 0; }
+      });
+      // Ctrl/⌘ + roda mouse, atau cubit di touchpad (browser mengirimnya sebagai wheel + ctrlKey).
+      kanvas.addEventListener('wheel', e => {
+        if (!e.ctrlKey && !e.metaKey) return;
+        e.preventDefault();
+        const r = kanvas.getBoundingClientRect();
+        aturZoom(wadah, (wadah._zoom || 1) * Math.exp(-e.deltaY * 0.0025), e.clientX - r.left, e.clientY - r.top);
+      }, { passive: false });
+      kanvas.addEventListener('keydown', e => {
+        if (e.ctrlKey || e.metaKey || e.altKey) return;
+        const z = wadah._zoom || 1;
+        if (e.key === '+' || e.key === '=') aturZoom(wadah, z * 1.25);
+        else if (e.key === '-' || e.key === '_') aturZoom(wadah, z / 1.25);
+        else if (e.key === '0') aturZoom(wadah, 1);
+        else return;
+        e.preventDefault();
+      });
+      // Cubit dua jari di layar sentuh.
+      const jari = new Map();
+      let cubit = null;
+      const jarak = () => { const [p, q] = [...jari.values()]; return Math.hypot(p.x - q.x, p.y - q.y); };
+      kanvas.addEventListener('pointerdown', e => {
+        if (e.pointerType !== 'touch') return;
+        jari.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (jari.size === 2) cubit = { d: jarak(), z: wadah._zoom || 1 };
+      });
+      kanvas.addEventListener('pointermove', e => {
+        if (!jari.has(e.pointerId)) return;
+        jari.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (!cubit || jari.size !== 2) return;
+        const [p, q] = [...jari.values()], r = kanvas.getBoundingClientRect();
+        aturZoom(wadah, cubit.z * jarak() / cubit.d, (p.x + q.x) / 2 - r.left, (p.y + q.y) / 2 - r.top);
+      });
+      const angkat = e => { jari.delete(e.pointerId); if (jari.size < 2) cubit = null; };
+      kanvas.addEventListener('pointerup', angkat);
+      kanvas.addEventListener('pointercancel', angkat);
     }
 
     // Geser kanvas dengan mouse seperti n8n; sentuhan & tombol panah memakai gulir bawaan.
@@ -861,11 +945,15 @@
       let awal = null;
       kanvas.addEventListener('pointerdown', e => {
         if (e.pointerType !== 'mouse' || e.button !== 0) return;
-        awal = { x: e.clientX, gulir: kanvas.scrollLeft };
+        awal = { x: e.clientX, y: e.clientY, gulir: kanvas.scrollLeft, atas: kanvas.scrollTop };
         kanvas.classList.add('geser');
         kanvas.setPointerCapture(e.pointerId);
       });
-      kanvas.addEventListener('pointermove', e => { if (awal) kanvas.scrollLeft = awal.gulir - (e.clientX - awal.x); });
+      kanvas.addEventListener('pointermove', e => {
+        if (!awal) return;
+        kanvas.scrollLeft = awal.gulir - (e.clientX - awal.x);
+        kanvas.scrollTop = awal.atas - (e.clientY - awal.y);
+      });
       const lepas = () => { awal = null; kanvas.classList.remove('geser'); };
       kanvas.addEventListener('pointerup', lepas);
       kanvas.addEventListener('pointercancel', lepas);

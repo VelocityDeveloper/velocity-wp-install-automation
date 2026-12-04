@@ -19,6 +19,9 @@ const { data: akunInstaller } = pakaiPolling('/brain/claude-akun.json', 60000)
 const { data: dataInstaller } = pakaiPolling('/brain/token-installer.json', 60000)
 // Patokan 1% jatah mingguan per akun, dari siklus yang sudah selesai (claude-pakai) → /brain/token-acuan.json
 const { data: dataAcuan } = pakaiPolling('/brain/token-acuan.json', 300000)
+// Kuota AI lain (Gemini AI Pro via Antigravity, OpenAI Codex + Command Code via ai.nglorok) dari mini PC
+// (/root/kuota-ai/kuota_ai.py, timer tiap 5 menit) → /brain/kuota-ai.json
+const { data: kuotaLain } = pakaiPolling('/brain/kuota-ai.json', 60000)
 
 const RENTANG = [['minggu', 'Mingguan'], ['1', 'Hari ini'], ['kemarin', 'Kemarin'], ['7', '7 hari'], ['30', '30 hari'], ['semua', 'Semua'], ['tanggal', 'Pilih tanggal']]
 const JALUR = { telegram: 'Telegram', desktop: 'Desktop', terminal: 'Terminal SSH', otomasi: 'Otomasi', bot: 'Bot Velocity' }
@@ -39,7 +42,14 @@ const tab = tabUrl('tab', 'orang', { boleh: TAB.map((t) => t.kunci) })
 // Dua langganan Claude: semua angka di halaman ini ikut akun yang dipilih (?akun=2). Sesi lama tanpa
 // penanda akun = akun 1 (akun 2 baru dipasang 5 Okt 2026).
 const DAFTAR_AKUN = computed(() => data.value?.akun || [{ kunci: '1', label: 'Claude 1' }, { kunci: '2', label: 'Claude 2' }])
-const akun = tabUrl('akun', '1', { boleh: ['1', '2'] })
+const akun = tabUrl('akun', '1', { boleh: ['1', '2', 'gemini', 'gpt', 'cc', 'cc-2', 'cc-3', 'deepseek'] })
+// Tab langganan AI lain di sebelah Claude 1/2 (data /brain/kuota-ai.json); koneksi tanpa data kuota (mis. kunci mati) tidak dijadikan tab
+const LABEL_LAIN = { gemini: 'Gemini', gpt: 'GPT', cc: 'Command Code', deepseek: 'DeepSeek' }
+// 2 Des 2026: DeepSeek = API bayar per token (saldo), bukan kuota persen → tab tetap muncul lewat 'saldo'/'harian'
+const TAB_LAIN = computed(() => (kuotaLain.value?.penyedia || []).filter((p) => p.kuota?.length || p.saldo != null || p.harian)
+  .map((p) => ({ kunci: p.kunci, label: LABEL_LAIN[p.kunci] || p.nama, email: p.akun, p })))
+const akunClaude = computed(() => akun.value === '1' || akun.value === '2')
+const penyediaAktif = computed(() => TAB_LAIN.value.find((t) => t.kunci === akun.value)?.p || null)
 const akunSesi = (s) => (s.akun || '1') === akun.value
 const limit = computed(() => akun.value === '2' ? limit2.value : limit1.value)
 const acuan = computed(() => dataAcuan.value?.akun?.[akun.value] || null)
@@ -62,6 +72,8 @@ const SESI_BESAR = 100e6
 
 const ringkas = new Intl.NumberFormat('id-ID', { notation: 'compact', maximumFractionDigits: 1 })
 const pendek = (n) => ringkas.format(n || 0)
+const usdDs = (n) => n == null ? '–' : 'US$' + Number(n).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: Math.abs(n) < 1 ? 4 : 2 })
+const rpDs = (n) => n == null || !kuotaLain.value?.kurs ? '' : 'Rp' + Math.round(n * kuotaLain.value.kurs).toLocaleString('id-ID')
 
 // Rentang tanggal WIB (YYYY-MM-DD) {dari, sampai}. "Kemarin" perlu batas ATAS juga,
 // rentang lain berakhir hari ini.
@@ -217,7 +229,7 @@ const jumlahOrang = computed(() => {
 const jumlahKolom = (k) => {
   const j = jumlahOrang.value, t = j.t
   if (!orang.value.length) return ''
-  return { nama: `${orang.value.length} orang`, total: pendek(total(t)), jatah: j.adaPersen ? persenJatahTeks(j.persen) + '%' : '–',
+  return { nama: `${orang.value.length} orang`, total: pendek(total(t)), jatah: j.adaPersen ? `${persenJatahTeks(j.persen)}% · ${rupiahJatah(j.persen)}` : '–',
     masuk: pendek(t.input + t.tulis), baca: pendek(t.baca), output: pendek(t.output), sesi: String(j.sesi), aktif: String(j.aktif || '–') }[k] || ''
 }
 // Bagian jatah mingguan dari biaya: persen terpakai pada rentang × porsi biaya terhadap semua pemakaian akun itu
@@ -443,6 +455,9 @@ const biayaSemua = computed(() => {
   return n
 })
 const persenJatahTeks = (p) => p == null ? '–' : p < 10 ? p.toFixed(1) : String(Math.round(p))
+// Rupiah setara % jatah: harga langganan bulanan akun yang dilihat → jatah seminggu = bulanan × 12 / 52
+const HARGA_BULAN = { 1: 4016000, 2: 2018000 }
+const rupiahJatah = (p) => p == null || !HARGA_BULAN[akun.value] ? '' : 'Rp' + Math.round(p / 100 * HARGA_BULAN[akun.value] * 12 / 52).toLocaleString('id-ID')
 const formatWaktuLimit = (t, lengkap) => new Date(t * 1000).toLocaleString('id-ID', lengkap
   ? { weekday: 'short', day: '2-digit', month: 'short', hour: '2-digit', minute: '2-digit' }
   : { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })
@@ -461,11 +476,12 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       <span v-if="data" class="redup">Data {{ waktuLalu(data.dibuat) }}</span>
     </header>
 
-    <div class="tab tab-akun" role="tablist" aria-label="Akun Claude">
-      <button v-for="a in DAFTAR_AKUN" :id="`akun-${a.kunci}`" :key="a.kunci" type="button" role="tab" :aria-selected="akun === a.kunci" :class="{ aktif: akun === a.kunci }" @click="akun = a.kunci">
+    <div class="tab tab-akun" role="tablist" aria-label="Akun AI">
+      <button v-for="a in [...DAFTAR_AKUN, ...TAB_LAIN]" :id="`akun-${a.kunci}`" :key="a.kunci" type="button" role="tab" :aria-selected="akun === a.kunci" :class="{ aktif: akun === a.kunci }" @click="akun = a.kunci">
         {{ a.label }}<span v-if="a.email" class="email-akun">{{ a.email }}</span>
       </button>
     </div>
+    <template v-if="akunClaude">
     <p v-if="akunInstaller" class="akun-installer">
       <span class="titik" :class="akunInstaller.akun === '1' ? 'biru' : 'kuning'" aria-hidden="true" />
       Installer memakai <b>Claude {{ akunInstaller.akun }}</b>
@@ -655,7 +671,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
                   <span v-else class="redup">–</span>
                 </td>
                 <td class="kanan" :title="angka(total(o.t))"><b>{{ pendek(total(o.t)) }}</b></td>
-                <td class="kanan" title="Perkiraan bagian dari jatah mingguan akun ini pada rentang terpilih (dibagi menurut biaya)">{{ persenJatahTeks(o.persenJatah) }}<small v-if="o.persenJatah != null" class="redup">%</small></td>
+                <td class="kanan" title="Perkiraan bagian dari jatah mingguan akun ini pada rentang terpilih (dibagi menurut biaya)">{{ persenJatahTeks(o.persenJatah) }}<small v-if="o.persenJatah != null" class="redup">%</small><span v-if="o.persenJatah != null" class="rupiah">{{ rupiahJatah(o.persenJatah) }}</span></td>
                 <td class="sembunyi-hp kanan" :title="angka(o.t.input + o.t.tulis)">{{ pendek(o.t.input + o.t.tulis) }}</td>
                 <td class="sembunyi-hp kanan" :title="angka(o.t.baca)">{{ pendek(o.t.baca) }}</td>
                 <td class="kanan" :title="angka(o.t.output)">{{ pendek(o.t.output) }}</td>
@@ -692,7 +708,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
                           <div><span v-if="s.mulai" class="lencana biru mulai-sesi" :title="'Sesi dimulai ' + tanggalWaktu(s.mulai)">Mulai {{ tanggalWaktu(s.mulai) }}</span>
                             <span class="judul-sesi">{{ s.judul || '(tanpa judul)' }}</span>
                             <span class="kecil">{{ labelJenis(s.jenis) }} · {{ JALUR[s.jalur] }} · {{ s.asal }} · {{ tanggalWaktu(s.akhir) }} · <code>{{ s.sid.slice(0, 8) }}</code></span></div>
-                          <b :title="angka(total(s.t))">{{ pendek(total(s.t)) }}</b>
+                          <b :title="angka(total(s.t))" class="kanan">{{ pendek(total(s.t)) }}<span v-if="s.biaya != null && jatahDariBiaya(s.biaya) != null" class="rupiah">{{ rupiahJatah(jatahDariBiaya(s.biaya)) }}</span></b>
                         </li>
                       </ul>
                       <p v-if="o.sesi.length > 30" class="redup">+{{ o.sesi.length - 30 }} sesi lain</p>
@@ -722,7 +738,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
                   <div class="porsi"><i :style="{ width: `${j.persen}%`, background: j.warna }" /></div></td>
                 <td class="kanan" :title="angka(total(j.t))"><b>{{ pendek(total(j.t)) }}</b></td>
                 <td class="kanan">{{ j.persen < 1 ? '<1' : Math.round(j.persen) }}%</td>
-                <td class="kanan sel-jatah">{{ persenJatahTeks(j.persenJatah) }}<small v-if="j.persenJatah != null" class="kecil">%</small></td>
+                <td class="kanan sel-jatah">{{ persenJatahTeks(j.persenJatah) }}<small v-if="j.persenJatah != null" class="kecil">%</small><span v-if="j.persenJatah != null" class="rupiah">{{ rupiahJatah(j.persenJatah) }}</span></td>
                 <td class="sembunyi-hp kanan" :title="angka(j.t.output)">{{ pendek(j.t.output) }}</td>
                 <td class="sembunyi-hp kanan">{{ j.sesi }}</td>
                 <td class="sembunyi-hp kanan">{{ pendek(total(j.t) / j.sesi) }}</td>
@@ -741,7 +757,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
                   <td>{{ b.label }}<span class="kecil"> · {{ b.kelompok === 'wp' ? 'WordPress' : b.kelompok === 'laravel' ? 'Laravel' : b.kelompok === 'custom' ? 'Paket custom' : 'lain' }}</span>
                     <div class="porsi"><i :style="{ width: `${b.persenBiaya || b.persen}%`, background: 'var(--aksen)' }" /></div></td>
                   <td class="kanan"><b>{{ b.biaya ? usd.format(b.biaya) : '–' }}</b><span v-if="b.biaya" class="kecil"> {{ b.persenBiaya < 1 ? '<1' : Math.round(b.persenBiaya) }}%</span></td>
-                  <td class="kanan sel-jatah">{{ persenJatahTeks(b.persenJatah) }}<small v-if="b.persenJatah != null" class="kecil">%</small></td>
+                  <td class="kanan sel-jatah">{{ persenJatahTeks(b.persenJatah) }}<small v-if="b.persenJatah != null" class="kecil">%</small><span v-if="b.persenJatah != null" class="rupiah">{{ rupiahJatah(b.persenJatah) }}</span></td>
                   <td class="kanan" :title="angka(b.token)">{{ pendek(b.token) }}</td>
                   <td class="sembunyi-hp kanan" :title="angka(b.output)">{{ pendek(b.output) }}</td>
                   <td class="sembunyi-hp kanan">{{ angka(b.panggilan) }}<span v-if="b.gagal" class="kecil"> ({{ b.gagal }} gagal)</span></td>
@@ -767,7 +783,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
             <span class="kecil">{{ labelJenis(s.jenis) }} · {{ s.nama }} · {{ JALUR[s.jalur] }} · {{ angka(s.t.panggilan) }} panggilan · konteks rata-rata {{ pendek(s.konteks) }} · {{ tanggalWaktu(s.akhir) }} · <code>{{ s.sid.slice(0, 8) }}</code></span>
             <span v-if="s.tanda.length" class="tanda"><span v-for="[l, ket] in s.tanda" :key="l" class="lencana kuning" :title="ket">⚠ {{ l }}</span></span>
           </div>
-          <b :title="angka(total(s.t))">{{ pendek(total(s.t)) }}</b>
+          <b :title="angka(total(s.t))" class="kanan">{{ pendek(total(s.t)) }}<span v-if="s.biaya != null && jatahDariBiaya(s.biaya) != null" class="rupiah">{{ rupiahJatah(jatahDariBiaya(s.biaya)) }}</span></b>
         </li>
       </ul>
       </div>
@@ -788,6 +804,62 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
         <li><b>% jatah</b> per jenis dan per bagian installer memakai rumus yang sama (persen terpakai pada rentang × porsi biaya). <b>Patokan 1% jatah</b> = biaya siklus mingguan yang sudah selesai dibagi puncak persennya, nilai tengah sampai 4 siklus terakhir; rentangnya lebar karena tiap siklus berbeda campuran model dan pemakaian tanpa transkrip belum lengkap sebelum 2 Nov 2026. Persen per domain di halaman installer = biaya domain dibagi patokan akun yang dipakai run-nya.</li>
         <li>Token dihitung dari transkrip lokal, bukan dari tagihan Anthropic. Batas pemakaian diambil langsung dari Anthropic per akun.</li>
       </ul>
+    </section>
+    </template>
+
+    <section v-else class="kartu" aria-labelledby="judul-kuota-lain">
+      <div class="kartu-judul">
+        <h2 id="judul-kuota-lain" class="judul-info">{{ penyediaAktif?.saldo != null ? 'Saldo & pemakaian' : 'Batas pemakaian' }} {{ penyediaAktif?.nama || '' }}
+          <Info label="Tentang kuota ini">
+            <p>Gemini dibaca dari Antigravity (akun Google AI Pro) di mini PC; OpenAI Codex dan Command Code dari panel ai.nglorok.com. Diperbarui tiap 5 menit. Persen = bagian yang sudah terpakai. Rincian token per orang hanya ada untuk Claude.</p>
+            <p v-if="penyediaAktif?.lewat">Sumber: {{ penyediaAktif.lewat }}.</p>
+          </Info>
+        </h2>
+        <span class="redup">
+          <template v-if="penyediaAktif">{{ [penyediaAktif.paket, penyediaAktif.akun].filter(Boolean).join(' · ') }} · {{ waktuLalu(kuotaLain.dibuat) }}</template>
+          <template v-else>Memuat…</template>
+        </span>
+      </div>
+      <template v-if="penyediaAktif">
+        <p v-if="penyediaAktif.galat" class="pesan-status bahaya" role="alert">Gagal memperbarui: {{ penyediaAktif.galat }}. Angka di bawah dari pembacaan terakhir.</p>
+        <template v-if="penyediaAktif.kunci === 'deepseek'">
+          <div class="ringkas ds-ringkas">
+            <div class="angka batas-item"><span class="kecil">Saldo sekarang</span><b>{{ usdDs(penyediaAktif.saldo) }}</b><span class="kecil">{{ rpDs(penyediaAktif.saldo) }} · dari isi ulang {{ usdDs(penyediaAktif.isi_ulang) }}</span></div>
+            <div class="angka batas-item"><span class="kecil">Terpakai (menurut saldo)</span><b>{{ usdDs(penyediaAktif.terpakai_saldo) }}</b><span class="kecil">{{ rpDs(penyediaAktif.terpakai_saldo) }}</span></div>
+            <div class="angka batas-item"><span class="kecil">Tercatat robot uji (semua)</span><b>{{ usdDs(penyediaAktif.total?.usd) }}</b><span class="kecil">{{ angka(penyediaAktif.total?.minta) }} permintaan · {{ pendek((penyediaAktif.total?.hit || 0) + (penyediaAktif.total?.miss || 0) + (penyediaAktif.total?.keluar || 0)) }} token</span></div>
+            <div class="angka batas-item"><span class="kecil">Jatah Claude</span><b>0%</b><span class="kecil">dibayar saldo DeepSeek, bukan langganan Claude</span></div>
+          </div>
+          <div class="tabel-wadah">
+            <table class="tabel">
+              <thead><tr><th>Tanggal (WIB)</th><th class="kanan">Permintaan</th><th class="kanan">Input cache hit</th><th class="kanan">Input cache miss</th><th class="kanan">Output</th><th class="kanan">Biaya</th></tr></thead>
+              <tbody>
+                <tr v-if="!penyediaAktif.harian?.length"><td colspan="6" class="redup">Belum ada pemakaian tercatat (30 hari terakhir).</td></tr>
+                <tr v-for="h in penyediaAktif.harian" :key="h.tanggal">
+                  <td>{{ h.tanggal }}</td><td class="kanan">{{ angka(h.minta) }}</td><td class="kanan" :title="angka(h.hit)">{{ pendek(h.hit) }}</td>
+                  <td class="kanan" :title="angka(h.miss)">{{ pendek(h.miss) }}</td><td class="kanan" :title="angka(h.keluar)">{{ pendek(h.keluar) }}</td>
+                  <td class="kanan"><b>{{ usdDs(h.usd) }}</b><span class="rupiah">{{ rpDs(h.usd) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="kecil redup">Model: <template v-for="(m, i) in penyediaAktif.per_model" :key="m.model">{{ i ? ' · ' : '' }}{{ m.model }} {{ usdDs(m.usd) }} ({{ angka(m.minta) }}×)</template><template v-if="!penyediaAktif.per_model?.length">–</template>.
+            Harga per 1 jt token (jam sibuk 08–11 &amp; 13–17 WIB Senin–Jumat; di luar itu separuh): Flash hit US$0,006 · miss US$0,30 · output US$1,20; Pro hit US$0,044 · miss US$1,32 · output US$3,96.
+            DeepSeek tidak punya API riwayat pemakaian, jadi tabel dari catatan robot uji; bila "terpakai menurut saldo" jauh lebih besar, kunci dipakai di tempat lain.</p>
+        </template>
+        <div v-else class="batas">
+          <div v-for="q in penyediaAktif.kuota" :key="q.nama" class="batas-item">
+            <div class="batas-kepala">
+              <h3>{{ q.nama }}<Info v-if="q.ket" :label="`Tentang ${q.nama}`"><p>{{ q.ket }}</p></Info></h3>
+            </div>
+            <div class="batas-angka">
+              <b class="persen">{{ q.persen == null ? '–' : Math.round(q.persen) }}<small>%</small></b>
+              <span v-if="q.reset" class="kecil" :title="`Reset ${jamReset(q.reset)}`">reset {{ sisaWaktu(q.reset) }} lagi</span>
+            </div>
+            <div class="meter tebal" :class="tingkat(q.persen)" role="meter" :aria-valuenow="q.persen" aria-valuemin="0" aria-valuemax="100" :aria-label="`${q.nama} terpakai`"><i :style="{ width: `${Math.min(100, q.persen || 0)}%` }" /></div>
+            <span v-if="q.total != null" class="kecil">{{ angka(q.pakai) }} / {{ angka(q.total) }} terpakai</span>
+          </div>
+        </div>
+      </template>
     </section>
   </div>
 </template>
@@ -834,6 +906,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
 .segmen button:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
 .kanan { text-align: right; white-space: nowrap; font-variant-numeric: tabular-nums; }
 .baris { cursor: pointer; }
+.rupiah { display: block; font-size: 11px; color: var(--teks-2, inherit); opacity: .75; white-space: nowrap; }
 .jumlah-kolom { margin-top: 3px; font-size: 12px; font-weight: 600; color: var(--teks); }
 .baris:hover td, .baris.terbuka td { background: var(--kartu-2); }
 .baris:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: -2px; }
@@ -884,6 +957,9 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
 .catatan h2 { font-size: 15px; margin-bottom: 8px; }
 .catatan ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; color: var(--teks-2); font-size: 13.5px; }
 .batas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 12px; }
+.ds-ringkas { margin-bottom: 14px; }
+.ds-ringkas b { font-size: 22px; }
+@media (max-width: 760px) { .ds-ringkas { grid-template-columns: repeat(2, 1fr); } }
 .batas-item { display: grid; align-content: start; gap: 6px; padding: 10px 14px; border: 1px solid var(--garis); border-radius: var(--radius-kecil); background: var(--panel); }
 .batas-kepala { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
 .batas h3, .sub { font-size: 13px; color: var(--teks-2); font-weight: 600; margin: 0; }

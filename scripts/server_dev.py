@@ -29,7 +29,7 @@ with open('/proc/stat') as _f:
     BOOT = next(int(b.split()[1]) for b in _f if b.startswith('btime'))
 AKSI = ('nyala', 'mati', 'restart')
 # Folder kode yang dipantau untuk aktivitas pengembangan (vendor/node_modules/storage tidak).
-FOLDER_KODE = ('app', 'routes', 'resources', 'database', 'config', 'tests', 'bootstrap/app.php', '.env')
+FOLDER_KODE = ('app', 'routes', 'resources', 'database', 'config', 'tests', 'bootstrap/app.php', '.env', 'src')  # src = Astro
 REQUEST_RE = re.compile(r'^\s*\d{4}-\d\d-\d\d \d\d:\d\d:\d\d (/\S*) .*~ [\d.]+\s*m?s')
 
 _kunci = threading.Lock()
@@ -61,7 +61,8 @@ def daftar_project():
         semua = json.loads(PROJECTS_FILE.read_text()).get('projects', [])
     except (OSError, ValueError):
         return []
-    return [p for p in semua if 'laravel' in (p.get('stack') or '').lower() and p.get('layanan')]
+    # Laravel otomatis; stack lain ikut (tombol nyala/mati + tidur 24 jam) bila diberi "server_dev": true
+    return [p for p in semua if p.get('layanan') and (p.get('server_dev') or 'laravel' in (p.get('stack') or '').lower())]
 
 
 def baca_state():

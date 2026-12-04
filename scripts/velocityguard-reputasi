@@ -62,6 +62,12 @@ PENGECUALIAN = [
     '9.154.192.0/21', '9.154.200.0/24', '9.154.220.0/22', '9.154.224.0/19',
     # Fiber Networks ID AS58369, klien mtsn20jkt.sch.id 103.166.211.213 timeout (hosting shiro) 1 Des 2026
     '103.166.211.213',
+    # Telkomsel AS23693 CGNAT bersama (WiFi/Orbit), klien topmaterialbaja.com 182.10.70.170 timeout lewat WiFi (data seluler normal) 1 Des 2026
+    '182.10.0.0/16',
+    # 1 Des 2026 diperluas ke seluruh CGNAT Telkomsel: klien ansubanews.com (sanke) timeout lewat WiFi Telkomsel
+    '182.0.0.0/12', '114.120.0.0/13',
+    # Telkomsel AS23693 CGNAT, klien radar-barito.com 39.194.5.96 timeout (shiro) 4 Des 2026
+    '39.194.0.0/16',
     # server milik sendiri di luar daftar server DA: asagi = ns2 + mesin uji WAF (masuk ipset 30 Nov 2026 karena uji bot)
     '129.212.236.221',
 ]

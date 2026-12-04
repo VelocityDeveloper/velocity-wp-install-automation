@@ -8,7 +8,7 @@ import { ref, computed, watch } from 'vue'
 import Ikon from '../components/Ikon.vue'
 import { pakaiPolling, tanggalWaktu, angka } from '../api.js'
 import { tabUrl } from '../laravel.js'
-import { pcKantor, pilihServer } from '../jenisServer.js'
+import { bukanHosting, pilihServer } from '../jenisServer.js'
 
 const fw = pakaiPolling('/api/servers/firewall', 300000)
 const servers = computed(() => fw.data.value?.servers || [])
@@ -17,7 +17,7 @@ const terpilih = computed(() => servers.value.find((s) => s.name === pilih.value
 const hari = ref(1)
 
 const urlLog = () => (terpilih.value ? `/api/servers/firewall/log?server=${encodeURIComponent(terpilih.value.host)}&hari=${hari.value}` : null)
-const urlWaf = () => (terpilih.value && !pcKantor(terpilih.value) ? `/api/servers/firewall/waf?server=${encodeURIComponent(terpilih.value.host)}&hari=${hari.value}` : null)
+const urlWaf = () => (terpilih.value && !bukanHosting(terpilih.value) ? `/api/servers/firewall/waf?server=${encodeURIComponent(terpilih.value.host)}&hari=${hari.value}` : null)
 const log = pakaiPolling(urlLog, 120000)
 const waf = pakaiPolling(urlWaf, 120000)
 watch(() => [terpilih.value?.host, hari.value], () => {

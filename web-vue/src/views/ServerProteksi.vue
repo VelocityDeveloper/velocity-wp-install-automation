@@ -17,7 +17,7 @@ import LogWaf from '../components/LogWaf.vue'
 import { konfirmasi } from '../konfirmasi.js'
 import { minta, kirim, pakaiPolling, tanggalWaktu, waktuLalu, angka } from '../api.js'
 import { tabUrl } from '../laravel.js'
-import { jenisServer, pcKantor, pilihServer } from '../jenisServer.js'
+import { jenisServer, bukanHosting, pilihServer } from '../jenisServer.js'
 
 const fw = pakaiPolling('/api/servers/firewall', 120000)
 const riwayat = pakaiPolling('/api/servers/firewall/riwayat', 120000)
@@ -36,8 +36,8 @@ const terpilih = computed(() => servers.value.find((s) => s.name === pilih.value
 const TAB = ['blokir', 'sementara', 'whitelist', 'log', 'waf', 'setelan', 'riwayat']
 const TAB_KHUSUS_CSF = ['waf', 'setelan']
 const tab = tabUrl('tab', 'blokir', { boleh: TAB })
-watch(terpilih, (s) => { if (pcKantor(s) && TAB_KHUSUS_CSF.includes(tab.value)) tab.value = 'blokir' }, { immediate: true })
-const hosting = computed(() => servers.value.filter((s) => !pcKantor(s)))
+watch(terpilih, (s) => { if (bukanHosting(s) && TAB_KHUSUS_CSF.includes(tab.value)) tab.value = 'blokir' }, { immediate: true })
+const hosting = computed(() => servers.value.filter((s) => !bukanHosting(s)))
 // Firewall terbaca: CSF (server hosting) atau firewalld/ufw (PC kantor)
 const adaFw = (s) => !!(s?.csf || s?.firewall)
 const namaFw = (s) => (s?.csf ? 'csf' : s?.firewall || '-')
@@ -112,7 +112,7 @@ const penuh = (s) => batasDeny(s) && s.deny.length >= batasDeny(s)
 function peringatan(s) {
   const out = []
   if (!s.ok) return [{ tingkat: 'bahaya', teks: `Tidak bisa dibaca: ${pesanGalat(s.error)}` }]
-  if (!adaFw(s)) return [{ tingkat: 'bahaya', teks: pcKantor(s) ? 'firewalld/ufw tidak ditemukan' : 'CSF tidak terpasang' }]
+  if (!adaFw(s)) return [{ tingkat: 'bahaya', teks: bukanHosting(s) ? 'firewalld/ufw tidak ditemukan' : 'CSF tidak terpasang' }]
   if (!s.csf) {
     if (s.layanan?.[s.firewall] !== 'active') out.push({ tingkat: 'bahaya', teks: `${s.firewall} ${s.layanan?.[s.firewall] || 'mati'}` })
     if (s.layanan?.fail2ban && s.layanan.fail2ban !== 'active') out.push({ tingkat: 'waspada', teks: `fail2ban ${s.layanan.fail2ban}` })
@@ -186,7 +186,7 @@ function bukaDialog(jenis, ip = '', host = '') {
 }
 watch(() => dialog.host, (h) => { if (tanpaTtl(h)) dialog.ttl = 0 })
 // Port hanya untuk CSF (server hosting); firewalld/ufw di PC kantor belum
-const dialogPort = computed(() => !pcKantor(servers.value.find((s) => s.host === dialog.host)))
+const dialogPort = computed(() => !bukanHosting(servers.value.find((s) => s.host === dialog.host)))
 const judulDialog = computed(() => `${dialog.jenis === 'blokir' ? 'Blokir' : 'Whitelist'} IP`)
 async function kirimDialog() {
   const di = dialog.host === 'semua' ? 'semua server' : namaServer(dialog.host)
@@ -554,7 +554,7 @@ const negara = (k) => { try { return (k && namaNegara?.of(k)) || k } catch { ret
             </template>
 
             <!-- Log firewall server ini -->
-            <LogFirewall v-else-if="tab === 'log'" :server="terpilih.host" :status="statusIp" :proses="proses" :pc="pcKantor(terpilih)"
+            <LogFirewall v-else-if="tab === 'log'" :server="terpilih.host" :status="statusIp" :proses="proses" :pc="bukanHosting(terpilih)"
               @blokir="(ip, host) => bukaDialog('blokir', ip, host)" @lepas="lepas" @cek="cekDariLog" />
 
             <LogWaf v-else-if="tab === 'waf'" :server="terpilih.host" :status="statusIp" :proses="proses"
@@ -608,7 +608,7 @@ const negara = (k) => { try { return (k && namaNegara?.of(k)) || k } catch { ret
               <option v-for="s in hosting" :key="s.host" :value="s.host">{{ s.name }}</option>
             </optgroup>
             <optgroup label="PC kantor">
-              <option v-for="s in servers.filter(pcKantor)" :key="s.host" :value="s.host">{{ s.name }} ({{ jenisServer(s.jenis).label }} · {{ s.firewall || 'firewall' }})</option>
+              <option v-for="s in servers.filter(bukanHosting)" :key="s.host" :value="s.host">{{ s.name }} ({{ jenisServer(s.jenis).label }} · {{ s.firewall || 'firewall' }})</option>
             </optgroup>
           </select>
         </label>
@@ -621,11 +621,11 @@ const negara = (k) => { try { return (k && namaNegara?.of(k)) || k } catch { ret
             <label v-for="d in DURASI" :key="d.nilai" :class="{ aktif: dialog.ttl === d.nilai, mati: d.nilai && tanpaTtl(dialog.host) }"><input v-model="dialog.ttl" type="radio" :value="d.nilai" class="sr" :disabled="d.nilai && tanpaTtl(dialog.host)"> {{ d.label }}</label>
           </div>
           <small v-if="tanpaTtl(dialog.host)">ufw hanya mendukung blokir permanen; lepas manual lewat tab Diblokir.</small>
-          <small v-else-if="pcKantor(servers.find((s) => s.host === dialog.host))">{{ dialog.ttl === 0 ? 'Permanen = rich rule firewalld (tetap ada sesudah restart).' : 'Sementara = rich rule firewalld berbatas waktu (hilang bila firewalld di-restart).' }}</small>
+          <small v-else-if="bukanHosting(servers.find((s) => s.host === dialog.host))">{{ dialog.ttl === 0 ? 'Permanen = rich rule firewalld (tetap ada sesudah restart).' : 'Sementara = rich rule firewalld berbatas waktu (hilang bila firewalld di-restart).' }}</small>
           <small v-else-if="dialog.ttl === 0">Permanen masuk csf.deny (maks. {{ terpilih ? batasDeny(terpilih) : 200 }} IP; bila penuh, yang terlama terhapus). Untuk penyerang sesaat, blokir sementara lebih awet.</small>
         </div>
         <label class="isian"><span>{{ dialog.jenis === 'blokir' ? 'Alasan' : 'Keterangan' }}</span><input v-model="dialog.ket" maxlength="120" :placeholder="dialog.jenis === 'blokir' ? 'mis. brute force wp-login klien X' : 'mis. IP kantor klien X / server backup'"></label>
-        <p v-if="dialog.jenis === 'izinkan' && pcKantor(servers.find((x) => x.host === dialog.host))" class="redup">Whitelist di PC kantor membuka SEMUA port untuk IP ini — pakai hanya untuk IP tepercaya.</p>
+        <p v-if="dialog.jenis === 'izinkan' && bukanHosting(servers.find((x) => x.host === dialog.host))" class="redup">Whitelist di PC kantor membuka SEMUA port untuk IP ini — pakai hanya untuk IP tepercaya.</p>
         <p v-else-if="dialog.jenis === 'izinkan' && dialog.port.trim()" class="redup">Whitelist per port hanya membuka port itu; IP tetap bisa diblokir LFD/cPGuard.</p>
         <p v-else-if="dialog.jenis === 'izinkan'" class="redup">IP whitelist tidak pernah diblokir LFD maupun cPGuard di server itu — pakai hanya untuk IP tepercaya.</p>
         <p v-if="!oleh.trim()" class="pesan-status bahaya">Masuk dulu lewat tombol "Masuk dengan VD.net" di kanan atas.</p>

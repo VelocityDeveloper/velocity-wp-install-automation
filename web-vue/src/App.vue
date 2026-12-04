@@ -41,6 +41,7 @@ const NAV = [
   { grup: 'velocityguard', label: 'VelocityGuard', ikon: 'perisai', anak: [
     { ke: '/server/velocityguard', label: 'Celah & Insiden', ikon: 'perisai' },
     { ke: '/server/pantau', label: 'Pantauan Realtime', ikon: 'pantau' },
+    { ke: '/server/spam', label: 'Spam', ikon: 'email' },
     { ke: '/server/proteksi', label: 'Proteksi', ikon: 'perisai' },
     { ke: '/server/antivirus', label: 'Antivirus', ikon: 'virus' },
     { ke: '/server/waf', label: 'WAF', ikon: 'waf' },
@@ -61,6 +62,7 @@ const NAV = [
     { ke: '/ai', label: 'AI Model', ikon: 'ai' },
     { ke: '/token', label: 'Token Usage', ikon: 'token', tepat: true },
     { ke: '/token/proyek', label: 'Token per Project', ikon: 'proyek' },
+    { ke: '/token/bot-velocity', label: 'Token bot-velocity', ikon: 'token' },
   ] },
   { grup: 'pc', label: 'PC Lokal', ikon: 'komputer', anak: [
     { ke: '/berkas', label: 'File Manager', ikon: 'berkas' },

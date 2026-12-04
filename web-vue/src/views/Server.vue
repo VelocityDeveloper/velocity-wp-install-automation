@@ -1,6 +1,6 @@
 <script setup>
 // Server: daftar server tujuan installer (/api/servers, data /var/lib/velocity/servers.json)
-// + PC kantor (PC Lokal, PC Backup; /var/lib/velocity/servers-monitor.json, hanya dipantau) bertag pembeda
+// + PC kantor (PC Lokal, PC Backup) & node VPS (Matsuba) dari /var/lib/velocity/servers-monitor.json, hanya dipantau, bertag pembeda
 // + kapasitas disk & resource tiap server (/api/servers/resource, SSH, cache 60 dtk)
 // + kontrol daya Local PC (dipindah dari beranda agar tidak terpencet).
 import { ref, reactive, computed, onMounted } from 'vue'
@@ -206,7 +206,8 @@ async function jalankanDaya() {
         <span class="redup">{{ simpanan }}</span>
       </div>
       <p class="redup">Server <b>default</b> (urutan pertama) jadi tujuan manifest baru. Jumlah situs dihitung dari target_host manifest; server yang masih dipakai tidak bisa dihapus.
-        Mesin bertag <span class="lencana ungu">PC Lokal</span> / <span class="lencana teal">PC Backup</span> hanya dipantau (Monitoring & Proteksi), bukan tujuan installer; datanya di <code>{{ simpananPc || 'servers-monitor.json' }}</code>.</p>
+        Mesin bertag <span class="lencana ungu">PC Lokal</span> / <span class="lencana teal">PC Backup</span> hanya dipantau (Monitoring & Proteksi), bukan tujuan installer; datanya di <code>{{ simpananPc || 'servers-monitor.json' }}</code>.
+        <span class="lencana kuning">Node VPS</span> (jualan VPS/pod) hanya ada di Monitoring; VM, kapasitas & pesanan dikelola di <a href="https://app.velocitydatacenter.com/admin/node" target="_blank" rel="noopener">app /admin/node</a>.</p>
       <p v-if="memuat" class="redup">Memuat server…</p>
       <p v-else-if="galatMuat" class="pesan-status bahaya">Gagal memuat server: {{ galatMuat }}</p>
       <p v-else-if="!daftar.length" class="redup">Belum ada server. Tambahkan lewat formulir di bawah.</p>

@@ -61,6 +61,21 @@ const statusSistem = computed(() => {
   if (x.state === 'ok' && x.stale) return ['bahaya', 'Basi']
   return ({ ok: ['baik', 'Sukses'], running: ['waspada', 'Berjalan'], error: ['bahaya', 'Gagal'], belum_pernah: ['', 'Belum pernah'] })[x.state] || ['', x.state]
 })
+// Backup VPS klien velocitydatacenter (Matsuba, backup-vps-vdc 01:30): arsip <=10 GB ke PC Backup, >10 GB ke Google Drive
+const vpsSt = pakaiPolling('/api/backup-vps', 60000)
+const bv = computed(() => vpsSt.data.value)
+const daftarVps = computed(() => Object.values(bv.value?.vps || {}).map((v) => {
+  const [akun, vps] = v.folder.split('/')
+  return { ...v, akun: akun.replace(/^user-\d+_/, ''), domain: vps.replace(/^[^_]+_/, ''), drive: v.tujuan?.startsWith('gdrive'), arsip: bv.value.arsip?.[v.folder] || [] }
+}))
+const statusVps = computed(() => {
+  const x = bv.value
+  if (!x) return ['', '-']
+  if (x.berjalan) return ['waspada', 'Berjalan']
+  if (!x.selesai) return ['', 'Belum pernah']
+  if (x.stale) return ['bahaya', 'Basi']
+  return x.gagal ? ['bahaya', `${x.gagal} gagal`] : ['baik', 'Sukses']
+})
 const FASE = { prasyarat: 'Cek prasyarat', 'dump-database': 'Dump database', 'daftar-paket': 'Daftar paket', arsip: 'Mengarsip + enkripsi', unggah: 'Mengunggah ke PC Backup', mingguan: 'Salinan mingguan', pangkas: 'Pangkas arsip lama' }
 </script>
 
@@ -184,6 +199,37 @@ const FASE = { prasyarat: 'Cek prasyarat', 'dump-database': 'Dump database', 'da
         <p class="redup kecil">Metode: PC Backup menarik <code>rsync -aH --delete</code> lewat SSH (kunci khusus, server hanya izinkan baca /home/&lt;user&gt;/ + data user DA), lalu <code>mariadb-dump</code> per DB dialirkan langsung (tanpa berkas di server, ulang 3x bila putus). Inkremental: hanya berkas berubah yang dikirim. Versi lama dijaga snapshot ZFS 23:00 (7 hari). Data = ukuran berkas akun yang diperiksa; laju = data ÷ lama.</p>
       </section>
 
+      <section v-if="bv" class="kartu" :class="{ berjalan: bv.berjalan }" aria-labelledby="judul-vps">
+        <div class="kartu-judul">
+          <h2 id="judul-vps"><span v-if="bv.berjalan" class="denyut" aria-hidden="true" />Backup VPS klien <span class="pil" :class="statusVps[0]">{{ statusVps[1] }}</span></h2>
+          <span class="redup">Matsuba · incus export · <RouterLink :to="{ path: '/pc-backup/berkas', query: { path: '/srv/backup/backup-vps-velocitydatacenter' } }">Buka folder</RouterLink></span>
+        </div>
+        <p v-if="bv.berjalan" class="redup kecil">Backup sedang berjalan. Tabel di bawah dari run sebelumnya.</p>
+        <div v-if="daftarVps.length" class="tabel-gulir">
+          <table class="tabel-disk">
+            <thead><tr><th>VPS</th><th>Status</th><th>Ukuran</th><th>Lama</th><th>Tujuan</th><th>Tersimpan</th></tr></thead>
+            <tbody>
+              <tr v-for="x in daftarVps" :key="x.instance">
+                <td><b>{{ x.domain }}</b><br><span class="redup kecil">{{ x.instance }} · {{ x.akun }}</span></td>
+                <td><span class="pil" :class="x.ok ? 'baik' : 'bahaya'">{{ x.ok ? 'Sukses' : 'Gagal' }}</span><template v-if="x.galat"><br><span class="kecil galat">{{ x.galat }}</span></template></td>
+                <td>{{ x.ukuran ? ukuranBerkas(x.ukuran) : '-' }}</td>
+                <td>{{ durasi(0, x.detik || 0) }}</td>
+                <td>{{ x.ok ? (x.drive ? 'Google Drive' : 'PC Backup') : '-' }}<br><span class="redup kecil">{{ x.ok ? (x.drive ? 'gdrive_vdc' : '/srv/backup') : '' }}</span></td>
+                <td>{{ x.arsip.length ? `${x.arsip.length} arsip` : '-' }}<template v-if="x.arsip.length"><br><span class="redup kecil">{{ x.arsip[0].split(' ')[0] }} s/d {{ x.arsip.at(-1).split(' ')[0] }}</span></template></td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p v-else class="redup">Belum ada data run.</p>
+        <ul class="daftar ringkas-vps">
+          <li><span>Run terakhir</span><span class="redup">{{ bv.selesai ? `${tanggalWaktu(bv.mulai)} – ${jam(new Date(bv.selesai).getTime() / 1000)}` : '-' }}</span></li>
+          <li><span>Berikutnya</span><span :class="bv.timer_active === false ? 'galat' : 'redup'">{{ bv.timer_active === false ? 'Timer mati' : bv.next_run ? tanggalWaktu(bv.next_run) : '-' }}</span></li>
+          <li><span>Dihapus retensi</span><span class="redup">{{ bv.dihapus?.length || 0 }} arsip</span></li>
+        </ul>
+        <p v-if="bv.stale" class="kecil galat">Run terakhir selesai lebih dari 48 jam lalu. Periksa backup-vps-vdc.timer.</p>
+        <p class="redup kecil">Arsip ≤10 GB ditarik ke PC Backup (cek sha256), >10 GB diunggah langsung dari Matsuba ke Google Drive. Simpan 7 hari; arsip terbaru tiap VPS tak pernah dihapus. Restore: <code>incus import --project velocity &lt;berkas&gt;.tar.zst</code>.</p>
+      </section>
+
       <section v-if="bs" class="kartu" :class="{ berjalan: bs.state === 'running' }">
         <div class="kartu-judul">
           <h2><span v-if="bs.state === 'running'" class="denyut" aria-hidden="true" />PC Kantor <span class="pil" :class="statusSistem[0]">{{ statusSistem[1] }}</span></h2>
@@ -287,6 +333,7 @@ const FASE = { prasyarat: 'Cek prasyarat', 'dump-database': 'Dump database', 'da
 .progres-sistem .perkiraan { margin: 0; }
 .progres-sistem p.kecil { margin: 0; }
 .tabel-gulir { overflow-x: auto; }
+.ringkas-vps { margin-top: 12px; }
 .tabel-disk { width: 100%; border-collapse: collapse; font-size: 14px; }
 .tabel-disk th { text-align: left; font-size: 12px; font-weight: 600; color: var(--teks-3); padding: 0 12px 8px 0; white-space: nowrap; }
 .tabel-disk td { padding: 8px 12px 8px 0; border-top: 1px solid var(--garis); vertical-align: top; }

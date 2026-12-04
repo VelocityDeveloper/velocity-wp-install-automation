@@ -20,7 +20,9 @@ LAYANAN = ['directadmin', 'litespeed', 'lsws', 'httpd', 'nginx', 'mariadb', 'mys
            # PC Backup (Ubuntu): nama unit Debian + layanan penyimpanan
            'ssh', 'cron', 'vsftpd', 'tailscaled', 'zfs-zed',
            # PC Lokal (dashboard kantor): tunnel publik + layanan dashboard
-           'cloudflared', 'installer-status', 'dash-login', 'php-fpm']
+           'cloudflared', 'installer-status', 'dash-login', 'php-fpm',
+           # Node VPS (Matsuba, Debian + Incus)
+           'incus', 'nftables']
 PROSES_CPGUARD = ['cpguard', 'cpgosm']
 
 

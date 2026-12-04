@@ -1,0 +1,306 @@
+#!/usr/bin/env python3
+"""VelocityGuard: blok IP yang menyapu banyak domain sekaligus.
+
+Insiden sanke 26 Nov 2026 (19:18 & 20:32): pemindai 85.11.167.192 menyentuh 1.053 domain dalam 50 dtk.
+Ratusan pool PHP-FPM yang sedang dingin (dihentikan penjaga RAM) hidup serentak, user.slice mentok 60G,
+server swap, dan semua situs lambat ±20 mnt. Pengunjung/bot sah hampir tak pernah menyentuh puluhan domain
+berbeda di satu server dalam satu menit.
+
+Cara kerja: baca baris baru log akses nginx per domain (/var/log/nginx/domains/<domain>.log) secara
+inkremental, simpan jendela geser per IP, IP dengan >= AMBANG domain berbeda dalam JENDELA detik
+-> `csf -td <ip> <durasi>` (blok sementara, hilang sendiri).
+
+27 Nov 2026: mode --terus (service, cek tiap JEDA dtk) menggantikan timer 20 dtk. Pemindai 136.116.92.30 sempat
+menyentuh 535 domain sebelum blok timer jalan; ambang 10 domain/10 dtk: 24 jam riwayat sanke = 8 IP, semua pemindai.
+
+Pemakaian:
+  velocityguard-sapu-domain            # sekali jalan
+  velocityguard-sapu-domain --terus    # realtime: ulang tiap JEDA dtk (dipakai service)
+  velocityguard-sapu-domain --kering   # deteksi + catat saja, tanpa blok
+  velocityguard-sapu-domain --uji 7200 # baca riwayat 7200 dtk terakhir, cetak IP yang AKAN diblok (tanpa blok)
+"""
+import calendar
+import ipaddress
+import json
+import os
+import socket
+import subprocess
+import sys
+import time
+
+LOGDIR = "/var/log/nginx/domains"
+STATE = "/var/lib/velocityguard/sapu-domain.json"
+LOG = "/var/log/velocityguard-sapu-domain.log"
+AMBANG = int(os.environ.get("VG_SAPU_AMBANG", "10"))      # domain berbeda
+JENDELA = int(os.environ.get("VG_SAPU_JENDELA", "10"))    # detik
+JEDA = float(os.environ.get("VG_SAPU_JEDA", "2"))         # detik antar-cek pada --terus
+DURASI = int(os.environ.get("VG_SAPU_DURASI", "86400"))   # detik blok csf -td
+MAKS_BLOK = 10                 # rem pengaman per jalan: bila lebih, ada yang salah -> jangan blok massal
+MAKS_BACA = 2 * 1024 * 1024    # baca maks 2 MB baru per berkas per jalan
+
+DAFTAR_PUTIH = [
+    "/etc/velocity-waf/ip-putih.txt",
+    "/etc/velocity-waf/ip-mesin-pencari.txt",
+    "/etc/velocity-waf/ip-ai-pencarian.txt",
+    "/etc/csf/csf.allow",
+    "/etc/csf/csf.ignore",
+]
+# Cloudflare (https://www.cloudflare.com/ips/) — jangan pernah memblok tepi CDN.
+CLOUDFLARE = """173.245.48.0/20 103.21.244.0/22 103.22.200.0/22 103.31.4.0/22 141.101.64.0/18 108.162.192.0/18
+190.93.240.0/20 188.114.96.0/20 197.234.240.0/22 198.41.128.0/17 162.158.0.0/15 104.16.0.0/13 104.24.0.0/14
+172.64.0.0/13 131.0.72.0/22 2400:cb00::/32 2606:4700::/32 2803:f800::/32 2405:b500::/32 2405:8100::/32
+2a06:98c0::/29 2c0f:f248::/32""".split()
+
+BULAN = {m: i for i, m in enumerate(
+    ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"], 1)}
+_menit_cache = {}
+
+
+def catat(pesan):
+    baris = f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{pesan}"
+    print(baris)
+    try:
+        with open(LOG, "a") as f:
+            f.write(baris + "\n")
+    except OSError:
+        pass
+
+
+def waktu_baris(baris):
+    """'[26/Nov/2026:20:32:09 +0700]' -> epoch, cache per menit."""
+    i = baris.find("[")
+    if i < 0 or len(baris) < i + 27:
+        return None
+    s = baris[i + 1:i + 27]  # 26/Nov/2026:20:32:09 +0700
+    kunci = s[:17] + s[20:]
+    dasar = _menit_cache.get(kunci)
+    if dasar is None:
+        try:
+            tz = s[21:26]
+            off = (int(tz[1:3]) * 3600 + int(tz[3:5]) * 60) * (1 if tz[0] == "+" else -1)
+            t = (int(s[7:11]), BULAN[s[3:6]], int(s[0:2]), int(s[12:14]), int(s[15:17]), 0, 0, 0, 0)
+            dasar = calendar.timegm(t) - off
+        except (ValueError, KeyError):
+            return None
+        _menit_cache[kunci] = dasar
+    try:
+        return dasar + int(s[18:20])
+    except ValueError:
+        return None
+
+
+def muat_putih():
+    jaringan = []
+    for p in DAFTAR_PUTIH:
+        try:
+            for baris in open(p, errors="replace"):
+                tok = baris.split("#", 1)[0].split()
+                if not tok:
+                    continue
+                # csf.allow bisa berbentuk "tcp|in|d=22|s=1.2.3.4"; ambil nilai s= atau token pertama
+                t = tok[0]
+                if "|" in t:
+                    t = next((x[2:] for x in t.split("|") if x.startswith("s=")), "")
+                try:
+                    jaringan.append(ipaddress.ip_network(t, strict=False))
+                except ValueError:
+                    pass
+        except OSError:
+            pass
+    for c in CLOUDFLARE:
+        jaringan.append(ipaddress.ip_network(c))
+    sendiri = set(["127.0.0.1", "::1"])
+    try:
+        sendiri.update(subprocess.run(["hostname", "-I"], capture_output=True, text=True,
+                                      timeout=10).stdout.split())
+    except Exception:
+        pass
+    return jaringan, sendiri
+
+
+def diputihkan(ip, jaringan, sendiri):
+    if ip in sendiri:
+        return True
+    try:
+        a = ipaddress.ip_address(ip)
+    except ValueError:
+        return True  # bukan IP -> jangan sentuh
+    if a.is_private or a.is_loopback:
+        return True
+    return any(a.version == n.version and a in n for n in jaringan)
+
+
+def berkas_log():
+    try:
+        with os.scandir(LOGDIR) as it:
+            for e in it:
+                n = e.name
+                if n.endswith(".log") and not n.endswith(".error.log"):
+                    yield e, n[:-4]
+    except OSError:
+        return
+
+
+def baca_baris(path, mulai, akhir):
+    with open(path, "rb") as f:
+        f.seek(mulai)
+        data = f.read(akhir - mulai)
+    # buang baris terakhir yang belum lengkap
+    j = data.rfind(b"\n")
+    if j < 0:
+        return [], mulai
+    return data[:j].decode("utf-8", "replace").split("\n"), mulai + j + 1
+
+
+def jalankan(kering=False, uji=0):
+    sekarang = time.time()
+    if uji:
+        status = {"berkas": {}, "hit": {}}
+    else:
+        try:
+            status = json.load(open(STATE))
+        except (OSError, ValueError):
+            status = None
+    pertama = status is None
+    if pertama:
+        status = {"berkas": {}, "hit": {}}
+    berkas, hit = status["berkas"], status["hit"]
+    acara = []  # (ts, ip, domain)
+    ada = set()
+    for e, domain in berkas_log():
+        try:
+            st = e.stat()
+        except OSError:
+            continue
+        ada.add(e.name)
+        lama = berkas.get(e.name)
+        if uji:
+            if st.st_mtime < sekarang - uji:
+                continue
+            mulai = max(0, st.st_size - 50 * 1024 * 1024)
+        elif pertama or (lama is None and st.st_mtime < sekarang - JENDELA):
+            berkas[e.name] = [st.st_ino, st.st_size]
+            continue
+        elif lama is None:
+            mulai = 0
+        elif lama[0] != st.st_ino or st.st_size < lama[1]:
+            mulai = 0  # dirotasi
+        elif st.st_size == lama[1]:
+            continue
+        else:
+            mulai = lama[1]
+        akhir = st.st_size if uji else min(st.st_size, mulai + MAKS_BACA)
+        try:
+            baris, posisi = baca_baris(e.path, mulai, akhir)
+        except OSError:
+            continue
+        if not uji and akhir < st.st_size:
+            posisi = st.st_size  # tertinggal jauh: lompat ke akhir, jangan menumpuk
+        berkas[e.name] = [st.st_ino, posisi]
+        for b in baris:
+            sp = b.find(" ")
+            if sp < 7:
+                continue
+            ts = waktu_baris(b)
+            if ts is None or (uji and ts < sekarang - uji):
+                continue
+            acara.append((ts, b[:sp], domain))
+    for n in list(berkas):
+        if n not in ada:
+            del berkas[n]
+
+    jaringan, sendiri = muat_putih()
+    kandidat = {}
+    if uji:
+        acara.sort()
+        per_ip = {}
+        for ts, ip, d in acara:
+            per_ip.setdefault(ip, []).append((ts, d))
+        for ip, daftar in per_ip.items():
+            if len({d for _, d in daftar}) < AMBANG:
+                continue
+            terbanyak, kapan, i, hitung = 0, 0, 0, {}
+            for ts, d in daftar:  # jendela geser
+                hitung[d] = hitung.get(d, 0) + 1
+                while daftar[i][0] < ts - JENDELA:
+                    od = daftar[i][1]
+                    hitung[od] -= 1
+                    if not hitung[od]:
+                        del hitung[od]
+                    i += 1
+                if len(hitung) > terbanyak:
+                    terbanyak, kapan = len(hitung), ts
+            if terbanyak >= AMBANG:
+                kandidat[ip] = (terbanyak, kapan)
+        for ip, (n, ts) in sorted(kandidat.items(), key=lambda x: -x[1][0]):
+            tanda = "PUTIH (lewati)" if diputihkan(ip, jaringan, sendiri) else "AKAN DIBLOK"
+            print(f"{n:5d} domain/{JENDELA}s\t{time.strftime('%H:%M:%S', time.localtime(ts))}\t{ip}\t{tanda}")
+        print(f"baris dibaca: {len(acara)}, ambang {AMBANG} domain/{JENDELA}s")
+        return
+
+    batas = sekarang - JENDELA
+    for ts, ip, d in acara:
+        if ts >= batas:
+            h = hit.setdefault(ip, {})
+            if h.get(d, 0) < ts:
+                h[d] = ts
+    for ip in list(hit):
+        h = {d: t for d, t in hit[ip].items() if t >= batas}
+        if h:
+            hit[ip] = h
+        else:
+            del hit[ip]
+        if len(h) >= AMBANG and not diputihkan(ip, jaringan, sendiri):
+            kandidat[ip] = len(h)
+
+    if len(kandidat) > MAKS_BLOK:
+        catat(f"REM: {len(kandidat)} IP lewat ambang sekaligus, tidak memblok (cek manual): "
+              + " ".join(f"{ip}={n}" for ip, n in sorted(kandidat.items(), key=lambda x: -x[1])[:20]))
+    else:
+        for ip, n in sorted(kandidat.items(), key=lambda x: -x[1]):
+            alasan = f"VelocityGuard sapu-domain: {n} domain/{JENDELA}s"
+            if kering:
+                catat(f"KERING\t{ip}\t{n} domain/{JENDELA}s")
+            else:
+                r = subprocess.run(["csf", "-td", ip, str(DURASI), alasan],
+                                   capture_output=True, text=True, timeout=60)
+                catat(f"BLOK\t{ip}\t{n} domain/{JENDELA}s\tcsf_rc={r.returncode}\t"
+                      + (r.stdout.strip().splitlines() or [""])[-1][:150])
+            hit.pop(ip, None)
+
+    os.makedirs(os.path.dirname(STATE), exist_ok=True)
+    tmp = STATE + ".tmp"
+    with open(tmp, "w") as f:
+        json.dump(status, f)
+    os.replace(tmp, STATE)
+
+
+def _uji_mandiri():
+    """Uji mandiri pengurai waktu & jendela putih (tanpa server)."""
+    b = '85.11.167.192 - - [26/Nov/2026:20:32:09 +0700] "GET / HTTP/1.1" 499 0 "-" "x"'
+    assert waktu_baris(b) == calendar.timegm((2026, 11, 26, 13, 32, 9, 0, 0, 0)), waktu_baris(b)
+    assert waktu_baris("rusak") is None
+    jar = [ipaddress.ip_network(c) for c in CLOUDFLARE]
+    assert diputihkan("2a06:98c0:3600::103", jar, set())
+    assert diputihkan("157.66.55.81", jar, {"157.66.55.81"})
+    assert not diputihkan("85.11.167.192", jar, set())
+    print("uji mandiri OK")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--uji-mandiri"]:
+        _uji_mandiri()
+    elif a[:1] == ["--uji"]:
+        jalankan(uji=int(a[1]) if len(a) > 1 else 3600)
+    elif "--terus" in a:
+        while True:
+            try:
+                jalankan(kering="--kering" in a)
+            except Exception as x:  # satu putaran gagal (berkas hilang saat rotasi dll.) jangan matikan penjaga
+                catat(f"GALAT\t{x!r}"[:300])
+            if len(_menit_cache) > 5000:
+                _menit_cache.clear()
+            time.sleep(JEDA)
+    else:
+        jalankan(kering="--kering" in a)

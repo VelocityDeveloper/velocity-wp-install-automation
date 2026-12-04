@@ -74,8 +74,8 @@ SESI_DETIK = 30 * 86400
 
 STATUS = ('berjalan', 'bagus', 'perlu_perhatian', 'selesai', 'dihentikan')
 SUMBER_TETAP = ('kasus_support', 'installer_wp', 'laravel', 'crm_konsep', 'konsep_wm', 'omzet', 'webmaster', 'kasus_tim', 'kasus_ai',
-                'kasus_harian', 'wa3_jalur', 'wa3_aicoid', 'konsep_hosting', 'am_followup', 'konsep_token', 'konsep_order', 'notif_klien', 'kasus_meeting', 'efisiensi_langganan', 'konsep_halaman', 'order_legalitas')
-SUMBER_RE = re.compile(r'^(kasus_support|installer_wp|installer_paket|laravel|crm_konsep|konsep_wm|omzet|webmaster|kasus_tim|kasus_ai|kasus_harian|kasus_meeting|efisiensi_langganan|konsep_halaman|order_legalitas|wa3_jalur|wa3_aicoid|konsep_hosting|am_followup|konsep_token|konsep_order|notif_klien|ai:[A-Za-z ]{1,30}'
+                'kasus_harian', 'wa3_jalur', 'wa3_aicoid', 'konsep_hosting', 'am_followup', 'konsep_token', 'konsep_order', 'notif_klien', 'kasus_meeting', 'efisiensi_langganan', 'konsep_halaman', 'order_legalitas', 'ppj_notif')
+SUMBER_RE = re.compile(r'^(kasus_support|installer_wp|installer_paket|laravel|crm_konsep|konsep_wm|omzet|webmaster|kasus_tim|kasus_ai|kasus_harian|kasus_meeting|efisiensi_langganan|konsep_halaman|order_legalitas|ppj_notif|wa3_jalur|wa3_aicoid|konsep_hosting|am_followup|konsep_token|konsep_order|notif_klien|ai:[A-Za-z ]{1,30}'
                        r'|manual:[a-z0-9-]{1,40}|ai_orang:[A-Za-z .]{1,40}|bahasa:[a-z0-9-]{2,40}|harga_domain:[a-z.]{2,12}:\d{4,8}:\d{4,8})(@\d{4}-\d{2}-\d{2})?$')
 REKAM_ENV = Path('/etc/velocity/secrets/pengawas-wa.env')     # REKAM_URL & REKAM_KUNCI (dipinjam dari pengawas-wa)
 REPO = Path('/opt/velocity-wp-install-automation')
@@ -173,6 +173,201 @@ def ubah_update(uid, body):
         u['metrik'] = {k: v for k, v in (u.get('metrik') or {}).items() if k in u['sumber']}
         simpan(d)
     return u, None
+
+
+TANDA = {'toro': 'dari_toro', 'meeting': 'bahan_meeting'}   # aksi API → kolom kartu
+
+
+def set_tanda(aksi, uid, nilai):
+    """Centang penanda di kartu: "dari Ms Toro" / "bahan meeting" (penanda saja; tidak memicu pantau)."""
+    if aksi not in TANDA:
+        return 'tidak_ada'
+    if not isinstance(nilai, bool):   # bool('false') = True: tolak selain true/false asli
+        return 'nilai_tidak_valid'
+    with terkunci():
+        d = muat()
+        u = cari(d, uid)
+        if not u:
+            return 'tidak_ada'
+        u[TANDA[aksi]] = nilai
+        simpan(d)
+    return None
+
+
+def set_toro(uid, nilai):
+    return set_tanda('toro', uid, nilai)
+
+
+def _lama(a, b):
+    """Selisih b-a ("YYYY-MM-DD HH:MM") jadi teks: "7,1 jam" / "2 hari 14 jam"; "lebih dulu" bila b sebelum a."""
+    try:
+        det = (datetime.strptime(b, '%Y-%m-%d %H:%M') - datetime.strptime(a, '%Y-%m-%d %H:%M')).total_seconds()
+    except ValueError:
+        return ''
+    h = abs(det) / 3600
+    t = f'{h:.1f} jam'.replace('.', ',') if h < 24 else f'{int(h // 24)} hari {round(h % 24)} jam'
+    return t + (' (lebih dulu)' if det < 0 else '')
+
+
+def turunan_tabel(tb):
+    """Kolom hitungan otomatis tabel manual: tb["turunan"] = {"kolom": {"jenis": "hari_sama"|"jarak", "dari": i, "ke": j}}.
+    hari_sama: "Ya, 7,1 jam" bila dua waktu di tanggal yang sama, selain itu "Tidak, 31,9 jam"; jarak: selisih saja."""
+    for k, t in (tb.get('turunan') or {}).items():
+        k, i, j = int(k), t['dari'], t['ke']
+        for r in tb['baris']:
+            r.extend([''] * (len(tb['kolom']) - len(r)))
+            if not (r[i] and r[j]):
+                r[k] = ''
+                continue
+            lama = _lama(r[i], r[j])
+            r[k] = f"{'Ya' if r[i][:10] == r[j][:10] else 'Tidak'}, {lama}" if t['jenis'] == 'hari_sama' else lama
+
+
+def _angka_rp(s):
+    """Isian tangan → angka rupiah: "Rp1.000.000", "334rb", "1,5 jt"."""
+    m = re.search(r'(\d+(?:[.,]\d+)*)\s*(rb|ribu|jt|juta)?', str(s), re.I)
+    if not m:
+        return 0
+    if not m[2]:
+        return int(re.sub(r'\D', '', m[1]))
+    return round(float(m[1].replace(',', '.')) * (1_000 if m[2].lower().startswith('r') else 1_000_000))
+
+
+def sorot_hitung(m):
+    """Angka sorotan tabel manual yang dihitung dari baris: x["hitung"] = {"tabel": judul, "jenis": "unik"|"rupiah",
+    "kolom": n, "bila": {kolom: [nilai]}, "kecuali": {kolom: [nilai]}}. Dipanggil sesudah sel diubah / baris dihapus."""
+    for x in m.get('sorot') or []:
+        h = x.get('hitung')
+        tb = h and next((t for t in m.get('tabel') or [] if t.get('judul') == h['tabel']), None)
+        if not tb:
+            continue
+        baris = [r for r in tb['baris'] if all(r[int(k)] in v for k, v in (h.get('bila') or {}).items())
+                 and not any(r[int(k)] in v for k, v in (h.get('kecuali') or {}).items())]
+        if h['jenis'] == 'unik':
+            x['nilai'] = len({r[h['kolom']] for r in baris if r[h['kolom']]})
+        else:
+            total = sum(_angka_rp(r[h['kolom']]) for r in baris)
+            x['nilai'] = f'Rp{total / 1e6:.1f} jt'.replace('.', ',')
+
+
+def _acuan(tb, i):
+    """Penanda identitas baris, penjaga bila nomor baris bergeser: tb["rid"][i] (id tetap, untuk tabel yang semua
+    kolomnya bisa diedit), selain itu sel di kolom yang tak bisa diedit dan bukan hitungan."""
+    if 'rid' in tb:
+        return [tb['rid'][i]]
+    return [c for j, c in enumerate(tb['baris'][i]) if str(j) not in (tb.get('edit') or {}) and str(j) not in (tb.get('turunan') or {})]
+
+
+def _pasang_rid(m):
+    """Tabel yang semua kolomnya bisa diedit (tanpa sel penanda baris) wajib ber-rid; panjang rid disamakan dengan baris
+    (Sekretaris bisa menulis ulang berkas tanpa rid atau menambah baris langsung). True bila ada yang diubah."""
+    ubah = False
+    for tb in m.get('tabel') or []:
+        if not isinstance(tb, dict) or not isinstance(tb.get('baris'), list):
+            continue
+        semua = all(str(j) in (tb.get('edit') or {}) or str(j) in (tb.get('turunan') or {}) for j in range(len(tb.get('kolom') or [None])))
+        if 'rid' not in tb and not (semua and tb.get('edit')):
+            continue
+        rid = [x for x in tb.get('rid') or [] if isinstance(x, str)]
+        rid = (rid + [os.urandom(4).hex() for _ in tb['baris']])[:len(tb['baris'])]
+        if rid != tb.get('rid'):
+            tb['rid'] = rid
+            ubah = True
+    return ubah
+
+
+def _ubah_baris(uid, sumber, judul, izin, ubah):
+    """Tambah/hapus baris tabel manual bertanda izin ("hapus"/"tambah": true); ditulis ke berkas dan salinan di kartu."""
+    if not re.fullmatch(r'manual:[a-z0-9-]{1,40}', str(sumber)):
+        return 'sumber_tidak_valid'
+    with terkunci():
+        d = muat()
+        u = cari(d, uid)
+        if not u or sumber not in u.get('sumber', []):
+            return 'tidak_ada'
+        f = MANUAL_DIR / f'{sumber[7:]}.json'
+        try:
+            m = json.loads(f.read_text())
+        except (OSError, ValueError):
+            return 'berkas_manual_rusak'
+        tb = next((t for t in m.get('tabel') or [] if t.get('judul') == judul), None)
+        if tb is None or tb.get(izin) is not True:
+            return f'baris_tidak_boleh_di{izin}'
+        galat = ubah(m, tb)
+        if galat:
+            return galat
+        sorot_hitung(m)
+        tmp = f.with_suffix('.tmp')
+        tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1))
+        os.replace(tmp, f)
+        kartu = (u.get('metrik') or {}).get(sumber)
+        if kartu:
+            kartu.update({k: m[k] for k in ('tabel', 'sorot') if k in m})
+        simpan(d)
+    return None
+
+
+def hapus_baris(uid, sumber, judul, i, acuan, oleh=''):
+    """Baris yang dibuang disimpan di berkas ("terhapus")."""
+    def ubah(m, tb):
+        if type(i) is not int or not 0 <= i < len(tb['baris']) or _acuan(tb, i) != acuan:
+            return 'baris_berubah'
+        buang = {'tabel': judul, 'baris': tb['baris'].pop(i), 'oleh': _teks(oleh, 60), 'waktu': sekarang()}
+        for k in ('detail', 'rid'):
+            if i < len(tb.get(k) or []):
+                buang[k] = tb[k].pop(i)
+        m.setdefault('terhapus', []).append(buang)
+    return _ubah_baris(uid, sumber, judul, 'hapus', ubah)
+
+
+def tambah_baris(uid, sumber, judul):
+    """Baris kosong di akhir tabel, diisi sendiri lewat sel."""
+    def ubah(m, tb):
+        if len(tb['baris']) >= 500:
+            return 'tabel_penuh'
+        tb['baris'].append([''] * len(tb['kolom']))
+        if 'detail' in tb:
+            tb['detail'].append('')
+        if 'rid' in tb:
+            tb['rid'].append(os.urandom(4).hex())
+    return _ubah_baris(uid, sumber, judul, 'tambah', ubah)
+
+
+def isi_sel(uid, sumber, judul, i, j, nilai, acuan=None):
+    """Isi satu sel tabel kartu yang boleh diedit (tabel manual dengan "edit": {kolom: jenis}).
+    Ditulis ke berkas manual (sumber kebenaran, tahan pantau ulang) dan salinan metrik di kartu."""
+    if not re.fullmatch(r'manual:[a-z0-9-]{1,40}', str(sumber)):
+        return 'sumber_tidak_valid'
+    nilai = _teks(nilai, 1000)
+    with terkunci():
+        d = muat()
+        u = cari(d, uid)
+        if not u or sumber not in u.get('sumber', []):
+            return 'tidak_ada'
+        f = MANUAL_DIR / f'{sumber[7:]}.json'
+        try:
+            m = json.loads(f.read_text())
+        except (OSError, ValueError):
+            return 'berkas_manual_rusak'
+        salinan = ((u.get('metrik') or {}).get(sumber) or {}).get('tabel') or []
+        for daftar in (m.get('tabel') or [], salinan):
+            tb = next((t for t in daftar if t.get('judul') == judul), None)
+            if tb is None or not isinstance(i, int) or not isinstance(j, int) or not (0 <= i < len(tb['baris'])) \
+                    or str(j) not in (tb.get('edit') or {}):
+                return 'sel_tidak_boleh_diedit'
+            if acuan is not None and _acuan(tb, i) != acuan:
+                return 'baris_berubah'
+            tb['baris'][i][j] = nilai
+            turunan_tabel(tb)
+        sorot_hitung(m)
+        kartu = (u.get('metrik') or {}).get(sumber)
+        if kartu and 'sorot' in m:
+            kartu['sorot'] = m['sorot']
+        tmp = f.with_suffix('.tmp')
+        tmp.write_text(json.dumps(m, ensure_ascii=False, indent=1))
+        os.replace(tmp, f)
+        simpan(d)
+    return None
 
 
 def hapus_update(uid):
@@ -1660,6 +1855,36 @@ def metrik_am_followup(mulai):
                    'Deal dari FU = nomor WA/HP transaksi itu di-follow up AM dalam 30 hari sebelumnya.'}
 
 
+UKURAN_HOSTING_RE = re.compile(r'hosting\s*\(?\s*(unlimited|\d+(?:[.,]\d+)?\s*(?:mb|gb|tb)\b)', re.I)
+BUKAN_BIAYA_RE = re.compile(r'perpanjang|/\s?th|/\s?tahun|per ?tahun|\bdp\b|pelunasan|kekurangan|sudah masuk', re.I)
+
+
+def nominal_hosting(pesan_tim):
+    """Biaya pembuatan per pilihan hosting yang ditawarkan, dari pesan tim (urut waktu; tawaran terakhir per ukuran menang).
+    Blok berisi satu ukuran: angka terbesar di blok (total); blok berisi beberapa ukuran: dipasangkan per baris.
+    Baris perpanjangan/DP/pelunasan dan angka < Rp1 jt diabaikan. Hasil {ukuran: rupiah}."""
+    ukuran = lambda t: [re.sub(r'\s', '', x).upper().replace(',', '.').replace('UNLIMITED', 'Unlimited')   # noqa: E731
+                        for x in UKURAN_HOSTING_RE.findall(t)]
+    biaya = lambda t: [v for v in _rupiah_semua(t) if v >= 1_000_000]   # noqa: E731
+    hasil = {}
+    for teks in pesan_tim:
+        for blok in re.split(r'\n\s*\n|\n(?=[ \t*]*(?:pilihan\b|\d[.)] ))', teks, flags=re.I):
+            baris = [b for b in blok.split('\n') if not BUKAN_BIAYA_RE.search(b)]
+            semua, v = set(ukuran('\n'.join(baris))), biaya('\n'.join(baris))
+            sepasang = {}
+            if len(semua) == 1 and v:   # satu ukuran per blok: angka terbesar = total tawaran ukuran itu
+                sepasang[semua.pop()] = max(v)
+            else:
+                for b in baris:
+                    u, x = ukuran(b), biaya(b)
+                    if len(set(u)) == 1 and x:
+                        sepasang[u[0]] = max(x)
+                    elif len(u) > 1 and len(u) == len(x):
+                        sepasang.update(zip(u, x))
+            hasil.update(sepasang)
+    return hasil
+
+
 def metrik_konsep_hosting(mulai):
     """Arahan Muh 5 Nov: web konsep ditawari pilihan hosting lebih besar. Chat konsep (halaman Konsep CRM) yang menerima
     pesan harga dari tim sejak `mulai`; hosting besar = pesan tim sejak `mulai` menyebut hosting >250 MB/GB/unlimited/"lebih besar"."""
@@ -1685,13 +1910,13 @@ def metrik_konsep_hosting(mulai):
         besar = next((m for m in ms if HOSTING_BESAR_RE.search(m['t'])), None)
         ya += bool(besar)
         if besar:
-            t = ' '.join(besar['t'].split())
-            j = HOSTING_BESAR_RE.search(t).start()
-            kutip = ('…' if j > 50 else '') + t[max(0, j - 50):j + 90]
+            biaya = nominal_hosting([m['t'] for m in ms])
+            tawaran = ' · '.join(f'{u} {_rp(v)}' for u, v in sorted(biaya.items(), key=lambda x: x[1])) \
+                or 'disebut tanpa nominal'
         judul = re.sub(r'^Rangkuman (Website |Aplikasi Android |Aplikasi )?Konsep ', '', x.get('rangkuman_judul') or '') or '-'
         baris.append([x['nomor'], judul if len(judul) <= 40 else judul[:38] + '…', x.get('akun') or '–', harga['w'][5:16].replace('T', ' '),
                       f"Rp{x['harga_ditawarkan']:,}".replace(',', '.') if x.get('harga_ditawarkan') else '–',
-                      'Ya' if besar else 'Tidak', kutip if besar else '–', HASIL_KONSEP.get(x.get('hasil'), x.get('hasil') or '-')])
+                      'Ya' if besar else 'Tidak', tawaran if besar else '–', HASIL_KONSEP.get(x.get('hasil'), x.get('hasil') or '-')])
     baris.sort(key=lambda b: b[3], reverse=True)
     n = len(baris)
     tgl = f'{mulai.day} {BULAN_ID[mulai.month - 1]}'
@@ -1703,12 +1928,14 @@ def metrik_konsep_hosting(mulai):
             'sorot': [{'label': 'Diberi harga', 'nilai': n}, {'label': 'Ditawari hosting besar', 'nilai': ya},
                       {'label': 'Tidak ditawari', 'nilai': n - ya, 'buruk': n - ya > 0}],
             'tabel': [{'judul': f'Chat konsep diberi harga sejak {tgl} (terbaru dulu)',
-                       'kolom': ['Nomor WA', 'Konsep', 'Kanal', 'Pesan harga', 'Harga', 'Hosting besar', 'Kutipan tawaran hosting', 'Hasil'],
+                       'kolom': ['Nomor WA', 'Konsep', 'Kanal', 'Pesan harga', 'Harga', 'Hosting besar', 'Hosting ditawarkan (biaya pembuatan)', 'Hasil'],
                        'kanan': [4], 'baris': baris}],
             'ket': 'Chat = halaman Konsep new-vd (wa1/wa-meta). Diberi harga = sejak tanggal mulai ada pesan tim yang memuat '
                    'biaya/harga/total dan angka minimal Rp1 jt. Hosting besar = sejak tanggal mulai ada pesan tim yang menyebut '
                    'hosting lebih dari 250 MB (mis. 1 GB, 500 MB, unlimited) atau "hosting lebih besar". Harga = harga terakhir '
-                   'yang dicatat di halaman Konsep.'}
+                   'yang dicatat di halaman Konsep. Hosting ditawarkan = biaya pembuatan per ukuran hosting dari pesan tim (tawaran '
+                   'terakhir per ukuran; biaya perpanjangan dan DP tidak dihitung; dibaca otomatis, cek chat bila ragu). '
+                   'Instruksi 27 Nov: tawarkan pilihan hosting sampai ±Rp7 jt.'}
 
 
 LANGGANAN_CLAUDE_BLN = 4_000_000   # Max 20x akun 1 (bantuanvdc) ±$200 + pajak, kata Muh 12 Nov
@@ -2092,6 +2319,56 @@ def metrik_order_legalitas(mulai):
                        'baris': [[tgl(x['tanggal']), x['jenis'], x['klien'], x['nomor'], rp(x['nilai']), rp(x['modal']),
                                   rp(x['nilai'] - x['modal'])] for x in daftar]}],
             'ket': f'Tanggal = tanggal bayar. Modal = bayar ke vendor (Legalink). Data diisi manual di {LEGALITAS}.'}
+
+
+PPJ_ENV = Path('/home/newvdnet/domains/new.velocitydeveloper.net/laravel/.env')
+
+
+def _sql_crm(sql):
+    """Baca-saja ke DB produksi CRM (kredensial dari .env Laravel), mengembalikan baris tab-terpisah."""
+    env = dict(l.split('=', 1) for l in PPJ_ENV.read_text().splitlines() if '=' in l and not l.startswith('#'))
+    r = subprocess.run(['mysql', '-N', '-B', f"-u{env['DB_USERNAME'].strip()}", f"-p{env['DB_PASSWORD'].strip()}",
+                        env['DB_DATABASE'].strip(), '-e', sql], capture_output=True, text=True, timeout=60)
+    if r.returncode:
+        raise RuntimeError(r.stderr.strip().splitlines()[-1] if r.stderr.strip() else 'mysql gagal')
+    return [l.split('\t') for l in r.stdout.splitlines() if l]
+
+
+def metrik_ppj_notif(mulai):
+    """Notif perpanjang.notification terkirim per hari: berapa yang invoicenya 1 vs 2+ (domain & hosting terpisah).
+    Jumlah invoice = lampiran di hasil tugas bila ada; jika PDF tidak dilampirkan, dihitung dari invoice 'belum' customer saat ini
+    (perkiraan)."""
+    try:
+        runs = _sql_crm("SELECT DATE(COALESCE(r.finished_at,r.created_at)), r.subject_id, COALESCE(r.result,'') FROM automation_runs r "
+                        "WHERE r.type='perpanjang.notification' AND r.simulasi=0 AND r.status='succeeded' "
+                        f"AND r.created_at>='{mulai}' ORDER BY r.id")
+        inv = _sql_crm("SELECT i.customer_id, COUNT(DISTINCT i.id) FROM invoices i JOIN invoice_items ii ON ii.invoice_id=i.id "
+                       "WHERE i.status='belum' AND (ii.domain_id IS NOT NULL OR ii.hosting_id IS NOT NULL) GROUP BY i.customer_id")
+    except (OSError, RuntimeError, subprocess.SubprocessError, KeyError) as e:
+        return {'galat': f'ppj_notif: {e}'}
+    per_cust = {c: int(n) for c, n in inv}
+    per_hari = collections.defaultdict(lambda: [0, 0, 0])
+    for tgl, cust, hasil in runs:
+        try:
+            lamp = (json.loads(hasil) or {}).get('lampiran')
+        except ValueError:
+            lamp = None
+        n = len(lamp) if lamp else per_cust.get(cust, 0)
+        h = per_hari[tgl]
+        h[0] += 1
+        if n == 1:
+            h[1] += 1
+        elif n >= 2:
+            h[2] += 1
+    total = [sum(v[i] for v in per_hari.values()) for i in range(3)]
+    return {'judul': 'Notifikasi perpanjangan gabungan (ppj)',
+            'ringkas': f'{total[0]} email terkirim: {total[1]} dengan 1 invoice, {total[2]} dengan 2 invoice (domain dan hosting terpisah).',
+            'sorot': [{'label': 'Email terkirim', 'nilai': str(total[0]), 'baik': True}, {'label': '1 invoice', 'nilai': str(total[1])},
+                      {'label': '2 invoice', 'nilai': str(total[2])}],
+            'tabel': [{'judul': 'Per hari', 'kolom': ['Tanggal', 'Email terkirim', '1 invoice', '2 invoice'], 'kanan': [1, 2, 3],
+                       'baris': [[t, *map(str, v)] for t, v in sorted(per_hari.items())] + [['Total', *map(str, total)]]}],
+            'ket': 'Hanya perpanjang.notification nyata. 1 invoice = domain/hosting satu invoice; 2 invoice = invoice dipisah. '
+                   'Dihitung dari lampiran PDF bila ada; bila tidak dilampirkan, dari invoice belum lunas customer saat dihitung (perkiraan).'}
 
 
 def _pakai_harian(p):
@@ -2777,6 +3054,17 @@ def metrik_manual(nama):
         return {'galat': f'manual/{f.name}: {e}'}
     if not isinstance(m, dict):
         return {'galat': f'manual/{f.name}: isi harus objek JSON'}
+    if _pasang_rid(m):
+        with terkunci():   # baca ulang di dalam kunci supaya isian yang baru masuk tidak tertimpa
+            try:
+                m2 = json.loads(f.read_text())
+                if _pasang_rid(m2):
+                    tmp = f.with_suffix('.tmp')
+                    tmp.write_text(json.dumps(m2, ensure_ascii=False, indent=1))
+                    os.replace(tmp, f)
+                m = m2
+            except (OSError, ValueError):
+                pass
     m.setdefault('periode', {})
     m['waktu'] = datetime.fromtimestamp(f.stat().st_mtime).astimezone().isoformat(timespec='seconds')
     return isi_minggu(m)
@@ -2889,6 +3177,8 @@ def _hitung_sumber(sumber, mulai):
         return metrik_konsep_halaman(mulai)
     if sumber == 'order_legalitas':
         return metrik_order_legalitas(mulai)
+    if sumber == 'ppj_notif':
+        return metrik_ppj_notif(mulai)
     if sumber.startswith('ai:'):
         return metrik_ai(sumber[3:])
     if sumber.startswith('ai_orang:'):

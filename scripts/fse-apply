@@ -3250,6 +3250,12 @@ def menu_referensi(info, sd):
         # dipakai, hanya kata-katanya yang dikembalikan ke label baku.
         if label.lower() in LABEL_MENU_INGGRIS:
             label = LABEL_MENU_BAKU.get(slug, label)
+        # Label yang memuat nama situs referensi ("Tentang ITB AD" dari itb-ad.ac.id, stitgn.ac.id
+        # 2026-11-24) bukan milik klien: kembali ke label baku.
+        url_ref = str(desain.get('url') or '').lower()
+        merek = set(re.findall(r'[a-z0-9]+', re.sub(r'^https?://(?:www\.)?', '', url_ref).split('.')[0])) if url_ref.startswith('http') else set()
+        if merek and merek & set(re.findall(r'[a-z0-9]+', label.lower())):
+            label = LABEL_MENU_BAKU.get(slug, slug.replace('-', ' ').title())
         if slug == 'produk' and info.get('toko'):
             butir.append(menu_produk(info, label))
             dipakai.add(slug)

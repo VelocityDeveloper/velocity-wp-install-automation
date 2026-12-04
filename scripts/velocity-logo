@@ -11,7 +11,10 @@ dan favicon wajib raster minimal 512px).
 Bentuknya sengaja netral: badge inisial + nama perusahaan, memakai warna tema
 situs. Ini penanda sementara yang enak dilihat, bukan pengganti logo asli.
 
-Keluaran baris key=value: status, nama, inisial, svg, png, icon_svg, icon_png.
+Logo & ikon dibuat ChatGPT dulu (user 2026-11-24: huruf boleh meleset, yang penting situs baru tampak
+punya logo sungguhan); gagal/--no-ai -> badge inisial SVG di atas. svg/logo-terang tetap versi badge.
+
+Keluaran baris key=value: status, nama, inisial, svg, png, icon_svg, icon_png, ai (logo,ikon yang dari AI).
 """
 import argparse
 import html
@@ -105,6 +108,85 @@ def svg_ikon(nama, primary, accent):
             + badge(0, 0, sisi, primary, accent, inisial(nama), radius_rasio=0.20) + '\n</svg>\n')
 
 
+def latar_transparan(sumber, tujuan, lebar, persegi=False):
+    """Logo AI berlatar putih -> PNG transparan terpangkas. Hanya putih yang tersambung ke tepi yang dibuang,
+    jadi tulisan putih di dalam badge tetap. False bila gambar tidak berlatar putih (mockup/foto)."""
+    import numpy as np
+    from PIL import Image, ImageDraw, ImageFilter
+    im = Image.open(sumber).convert('RGB')
+    isi = im.copy()
+    for xy in ((0, 0), (im.width - 1, 0), (0, im.height - 1), (im.width - 1, im.height - 1)):
+        if min(isi.getpixel(xy)) > 225:
+            ImageDraw.floodfill(isi, xy, (255, 0, 255), thresh=40)
+    latar = Image.fromarray(((np.asarray(isi) == (255, 0, 255)).all(axis=2) * 255).astype('uint8'))
+    latar = np.asarray(latar.filter(ImageFilter.MaxFilter(5))) > 0  # ikut tepi halus (anti-alias)
+    rgb = np.asarray(im).astype(float) / 255
+    a = np.where(latar, np.clip((1 - rgb.min(axis=2) - .03) / .97, 0, 1), 1.0)
+    warna = np.clip((rgb - (1 - a[..., None])) / np.maximum(a[..., None], 1e-6), 0, 1)
+    hasil = Image.fromarray((np.dstack([warna, a]) * 255).astype('uint8'))
+    kotak = hasil.getchannel('A').point(lambda v: 255 if v > 24 else 0).getbbox()
+    if not kotak or (kotak[2] - kotak[0]) * (kotak[3] - kotak[1]) > .9 * im.width * im.height:
+        return False
+    hasil = hasil.crop(kotak)
+    if persegi:
+        sisi = round(max(hasil.size) * 1.08)
+        kanvas = Image.new('RGBA', (sisi, sisi))
+        kanvas.paste(hasil, ((sisi - hasil.width) // 2, (sisi - hasil.height) // 2))
+        hasil = kanvas.resize((lebar, lebar), Image.LANCZOS)
+    else:
+        hasil = hasil.resize((lebar, round(hasil.height * lebar / hasil.width)), Image.LANCZOS)
+    hasil.save(tujuan, optimize=True)
+    return True
+
+
+def materi_klien(domain, batas=400):
+    """Ringkasan materi klien untuk prompt logo AI (user 2026-11-24: logo sesuai materi): slogan,
+    layanan, produk, profil dari <domain>-tema.json (isi situs hasil olahan materi klien)."""
+    import html as _html
+    import json
+    try:
+        t = json.loads((Path('/var/lib/velocity/ai/generated') / f'{domain}-tema.json').read_text())
+    except (OSError, ValueError):
+        return ''
+    nama_item = lambda xs: ', '.join(str(x.get('judul') or x.get('nama') or '') if isinstance(x, dict) else str(x)
+                                     for x in (xs or [])[:6]).strip(', ')
+    bagian = [t.get('slogan'), t.get('hero_teks'), nama_item(t.get('layanan')), nama_item(t.get('produk')),
+              str(t.get('profil') or '')[:250]]
+    teks, lihat = [], set()
+    for b in bagian:
+        b = re.sub(r'\s+', ' ', _html.unescape(re.sub(r'<[^>]+>', ' ', str(b or '')))).strip()
+        if b and b.lower() not in lihat:
+            lihat.add(b.lower())
+            teks.append(b)
+    return '; '.join(teks)[:batas]
+
+
+def logo_ai(nama, bidang, warna, folder):
+    """{'png': path, 'icon_png': path} dari ChatGPT; {} bila AI mati/gagal."""
+    try:
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import gambar_ai
+    except Exception:
+        return {}
+    usaha = f' The business: {bidang}.' if bidang else ''
+    gaya = (f' Brand colors {warna["primary"]} and {warna["accent"]}. Flat vector logo, centered on a plain pure white '
+            'background, no mockup, no shadow, no tagline, no other words, no watermark.')
+    hasil = {}
+    for kunci, prompt, ukuran, berkas, lebar, persegi in (
+        ('png', f'Professional horizontal company logo for "{nama}": a simple distinctive symbol on the left and the '
+                f'name "{nama}" written on the right.{usaha}{gaya}', '1536x1024', 'logo.png', 1000, False),
+        ('icon_png', f'Logo symbol only, no text, for the company "{nama}", suitable as an app icon.{usaha}{gaya}',
+         '1024x1024', 'icon.png', 512, True),
+    ):
+        try:
+            sumber = gambar_ai.buat(prompt, ukuran, larangan=False)
+            if sumber and latar_transparan(sumber, folder / berkas, lebar, persegi):
+                hasil[kunci] = str(folder / berkas)
+        except Exception as e:
+            print(f'logo: ai_gagal:{kunci}:{type(e).__name__}', file=sys.stderr)
+    return hasil
+
+
 def ke_png(svg_path, png_path, lebar):
     alat = shutil.which('rsvg-convert')
     if not alat:
@@ -125,9 +207,11 @@ def main():
     ap.add_argument('--ink', default='#1b1b1f')
     ap.add_argument('--out', default='')
     ap.add_argument('--no-png', action='store_true')
+    ap.add_argument('--no-ai', action='store_true')
+    ap.add_argument('--bidang', default='', help='bidang usaha/slogan untuk prompt logo AI')
     args = ap.parse_args()
     out = {'status': '', 'nama': '', 'inisial': '', 'svg': '', 'png': '',
-           'svg_terang': '', 'png_terang': '', 'icon_svg': '', 'icon_png': '', 'error': ''}
+           'svg_terang': '', 'png_terang': '', 'icon_svg': '', 'icon_png': '', 'ai': '', 'error': ''}
 
     def emit():
         print('\n'.join(f'{k}={v}' for k, v in out.items()))
@@ -146,6 +230,9 @@ def main():
         warna[key] = nilai
     nama = re.sub(r'\s+', ' ', args.nama).strip() or domain.split('.')[0].replace('-', ' ').title()
     nama = nama[:60]
+    materi = materi_klien(domain)
+    if materi and materi.lower() not in args.bidang.lower():
+        args.bidang = f'{args.bidang}; {materi}'.strip('; ')
     out.update(nama=nama, inisial=inisial(nama))
 
     folder = Path(args.out) if args.out else OUT_ROOT / domain
@@ -171,6 +258,11 @@ def main():
             out[kunci] = str(tujuan)
         else:
             gagal.append(err)
+    if not args.no_ai:
+        # PNG badge di atas ditimpa logo/ikon AI bila berhasil; yang gagal tetap versi badge.
+        dari_ai = logo_ai(nama, args.bidang, warna, folder)
+        out.update(dari_ai)
+        out['ai'] = ','.join(k.replace('_png', '').replace('png', 'logo') for k in dari_ai)
     if gagal:
         # SVG-nya tetap terpakai; yang gagal hanya versi rasternya.
         out['error'] = gagal[0][:120]

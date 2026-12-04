@@ -11,7 +11,8 @@ import Ikon from '../components/Ikon.vue'
 import PelakuAkun from '../components/PelakuAkun.vue'
 import { namaAkun } from '../akun.js'
 import Info from '../components/Info.vue'
-import LogWaf from '../components/LogWaf.vue'
+import LogWaf, { KATEGORI_WAF } from '../components/LogWaf.vue'
+import GrafikBatangTumpuk from '../components/GrafikBatangTumpuk.vue'
 import { konfirmasi } from '../konfirmasi.js'
 import { minta, kirim, pakaiPolling, tanggalWaktu, waktuLalu, angka } from '../api.js'
 import { tabUrl } from '../laravel.js'
@@ -79,6 +80,24 @@ function keadaan(s) {
 // Server tanpa WAF sama sekali: cPGuard WAF tidak ada dan Velocity WAF belum terpasang
 const tanpaWaf = (s) => s.ok && didukung(s) && !st(s).cpguard && !terpasang(s)
 const jumlahTerpasang = computed(() => servers.value.filter((s) => s.ok && terpasang(s)).length)
+
+// ---- Pemblokiran 24 jam server terpilih: endpoint & cache sama dengan tab Log (rentang 24 jam) ----
+const log24 = pakaiPolling(() => terpilih.value?.ok ? `/api/servers/firewall/waf?server=${encodeURIComponent(terpilih.value.host)}&hari=1` : null, 300000)
+watch(() => terpilih.value?.ok && terpilih.value.host, (b) => { log24.data.value = null; if (b) { log24.memuat.value = true; log24.muatUlang() } })
+const s24 = computed(() => { const s = (log24.data.value?.servers || [])[0]; return s?.ok ? s : null })
+const gagal24 = computed(() => log24.galat.value?.message || log24.data.value?.error || (log24.data.value?.servers || [])[0]?.error || '')
+const kat24 = computed(() => Object.fromEntries(s24.value?.teratas?.kategori || []))
+const dicatat24 = computed(() => Object.fromEntries(s24.value?.teratas?.kode || []).deteksi || 0)
+const diblokir24 = computed(() => Math.max(0, (s24.value?.total || 0) - dicatat24.value))
+const persen = (n) => (s24.value?.total ? `${Math.round((n / s24.value.total) * 100)}% dari total` : '–')
+const ember24 = computed(() => {
+  const jam = Math.floor(Date.now() / 3600000) * 3600
+  const peta = Object.fromEntries((s24.value?.jam || []).map(([t, isi]) => [Number(t), isi]))
+  return Array.from({ length: 24 }, (_, i) => { const t = jam - (23 - i) * 3600; return { tgl: t, nilai: { ddos: 0, eksploit: 0, bot: 0, lain: 0, ...peta[t] } } })
+})
+const puncak24 = computed(() => ember24.value.reduce((p, e) => { const n = Object.values(e.nilai).reduce((a, v) => a + v, 0); return n > p.n ? { n, t: e.tgl } : p }, { n: 0, t: 0 }))
+const jamTeks = (t, panjang) => new Date(t * 1000).toLocaleString('id-ID', panjang ? { weekday: 'short', hour: '2-digit', minute: '2-digit' } : { hour: '2-digit', minute: '2-digit' })
+const angkaPendek = (v) => (v >= 10000 ? `${Math.round(v / 1000)} rb` : angka(v))
 
 // ---- Job pasang/copot ----
 const jobs = ref({})  // host → job terakhir dari sesi ini
@@ -285,22 +304,37 @@ const ringkasSetelan = (s) => Object.entries(s || {}).map(([k, v]) => `${k}=${Ar
       <!-- Ringkasan server terpilih -->
       <div v-if="terpilih?.ok" class="ringkas">
         <div class="kartu tile">
-          <span class="tile-ikon" :class="!terpasang(terpilih) ? 'merah' : st(terpilih).mode === 'blokir' ? 'hijau' : 'kuning'"><Ikon nama="waf" :ukuran="20" /></span>
-          <div><span class="redup">Velocity WAF</span><b>{{ !terpasang(terpilih) ? 'Belum' : st(terpilih).mode === 'blokir' ? 'Mode blokir' : 'Mode deteksi' }}</b><small class="redup">{{ terpasang(terpilih) ? `versi ${st(terpilih).versi}` : 'belum dipasang' }}</small></div>
+          <span class="tile-ikon" :class="tanpaWaf(terpilih) ? 'merah' : !terpasang(terpilih) ? 'ungu' : st(terpilih).mode === 'blokir' ? 'hijau' : 'kuning'"><Ikon nama="waf" :ukuran="20" /></span>
+          <div><span class="redup">Velocity WAF</span><b>{{ !terpasang(terpilih) ? (tanpaWaf(terpilih) ? 'Tanpa WAF' : 'Belum') : st(terpilih).mode === 'blokir' ? 'Blokir' : 'Deteksi' }}</b>
+            <small class="redup"><template v-if="terpasang(terpilih)">versi {{ st(terpilih).versi }} · <span :class="perluUpdate(terpilih) ? 'kuning-teks' : ''">{{ perluUpdate(terpilih) ? 'perlu diperbarui' : 'ruleset terbaru' }}</span></template><template v-else>{{ st(terpilih).cpguard ? 'cPGuard WAF masih aktif' : 'belum dipasang' }}</template></small></div>
         </div>
         <div class="kartu tile">
-          <span class="tile-ikon" :class="perluUpdate(terpilih) ? 'kuning' : 'biru'"><Ikon nama="ulang" :ukuran="20" /></span>
-          <div><span class="redup">Ruleset</span><b>{{ !terpasang(terpilih) ? '–' : perluUpdate(terpilih) ? 'Perlu diperbarui' : 'Terbaru' }}</b><small class="redup">dashboard {{ lokal?.versi }} · sidik {{ lokal?.sidik }}</small></div>
+          <span class="tile-ikon merah"><Ikon nama="perisai" :ukuran="20" /></span>
+          <div><span class="redup">Diblokir 24 jam</span><b :class="{ 'sk sk-angka': !s24 && !gagal24 }">{{ s24 ? angka(diblokir24) : gagal24 ? '–' : '' }}</b>
+            <small class="redup">{{ !s24 ? (gagal24 ? 'log tidak terbaca' : 'membaca log…') : dicatat24 ? `+${angka(dicatat24)} hanya dicatat` : puncak24.n ? `puncak ${jamTeks(puncak24.t)} · ${angka(puncak24.n)}` : 'tidak ada' }}</small></div>
         </div>
-        <div class="kartu tile">
-          <span class="tile-ikon ungu"><Ikon nama="perisai" :ukuran="20" /></span>
-          <div><span class="redup">cPGuard WAF</span><b>{{ st(terpilih).cpguard ? 'Aktif' : 'Tidak aktif' }}</b><small class="redup">dicopot = aturannya ikut hilang</small></div>
-        </div>
-        <div class="kartu tile">
-          <span class="tile-ikon" :class="tanpaWaf(terpilih) ? 'merah' : 'hijau'"><Ikon :nama="tanpaWaf(terpilih) ? 'peringatan' : 'centang'" :ukuran="20" /></span>
-          <div><span class="redup">Perlindungan</span><b>{{ tanpaWaf(terpilih) ? 'Tanpa WAF' : 'Terlindungi' }}</b><small class="redup">dibaca {{ waktuLalu(waf.data.value.diambil) }}</small></div>
+        <div v-for="k in [KATEGORI_WAF[2], KATEGORI_WAF[1]]" :key="k.kunci" class="kartu tile">
+          <span class="tile-ikon" :style="{ color: k.warna, background: `color-mix(in srgb, ${k.warna} 15%, transparent)` }"><Ikon :nama="k.kunci === 'bot' ? 'pantau' : 'peringatan'" :ukuran="20" /></span>
+          <div><span class="redup">{{ k.label }}</span><b :class="{ 'sk sk-angka': !s24 && !gagal24 }">{{ s24 ? angka(kat24[k.kunci] || 0) : gagal24 ? '–' : '' }}</b><small class="redup">{{ s24 ? persen(kat24[k.kunci] || 0) : '24 jam' }}</small></div>
         </div>
       </div>
+
+      <!-- Grafik pemblokiran 24 jam per kategori -->
+      <section v-if="terpilih?.ok" class="kartu grafik-24" aria-labelledby="judul-grafik">
+        <div class="kartu-judul">
+          <h2 id="judul-grafik"><Ikon nama="perisai" :ukuran="16" /> Pemblokiran 24 jam terakhir</h2>
+          <div class="aksi-grafik"><small v-if="s24" class="redup">dibaca {{ waktuLalu(log24.data.value.diambil) }}</small><button type="button" class="tombol garis kecil" @click="tab = 'log'">Lihat log</button></div>
+        </div>
+        <p v-if="gagal24 && !s24" class="pesan-status bahaya">Log WAF tidak terbaca: {{ gagal24 }}</p>
+        <span v-else-if="!s24" class="sk sk-grafik" aria-busy="true" />
+        <template v-else>
+          <ul class="legenda">
+            <li v-for="k in KATEGORI_WAF" :key="k.kunci"><span class="kotak" :style="{ background: k.warna }" aria-hidden="true" /> {{ k.label }} <b>{{ angka(kat24[k.kunci] || 0) }}</b></li>
+          </ul>
+          <GrafikBatangTumpuk judul="Request kena aturan WAF per jam menurut kategori, 24 jam terakhir" :hari="ember24" :seri="KATEGORI_WAF" :format="angkaPendek"
+            :format-tanggal="jamTeks" satuan="request" satuan-batang="jam" />
+        </template>
+      </section>
 
       <section v-if="terpilih" class="kartu" aria-labelledby="judul-detail">
         <div class="kartu-judul">
@@ -494,7 +528,8 @@ const ringkasSetelan = (s) => Object.entries(s || {}).map(([k, v]) => `${k}=${Ar
 .kartu-judul h2 { display: inline-flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tile { display: flex; gap: 14px; align-items: center; }
 .tile > div { display: grid; gap: 3px; min-width: 0; }
-.tile b { font-size: 24px; color: var(--teks-kuat); }
+.tile b { font-size: 22px; line-height: 1.2; color: var(--teks-kuat); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.tile b.sk { height: 22px; width: 70px; }
 .tile small { font-size: 12px; overflow-wrap: anywhere; }
 .tile-ikon { flex: none; display: grid; place-items: center; width: 44px; height: 44px; border-radius: 12px; }
 .tile-ikon.merah { color: var(--bahaya); background: color-mix(in srgb, var(--bahaya) 15%, transparent); }
@@ -513,6 +548,15 @@ const ringkasSetelan = (s) => Object.entries(s || {}).map(([k, v]) => `${k}=${Ar
 .tab button { border: 0; background: transparent; color: var(--teks-2); font: inherit; font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 8px; cursor: pointer; }
 .tab button.aktif { background: var(--aksen); color: #fff; }
 .tab .hitung { opacity: .7; margin-left: 2px; }
+/* Grafik 24 jam */
+.grafik-24 { display: grid; gap: 10px; }
+.grafik-24 .kartu-judul { margin-bottom: 0; }
+.aksi-grafik { display: flex; align-items: center; gap: 10px; }
+.legenda { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 6px 16px; font-size: 13px; color: var(--teks-2); }
+.legenda li { display: inline-flex; align-items: center; gap: 7px; }
+.legenda b { color: var(--teks); }
+.kotak { display: inline-block; flex: none; width: 10px; height: 10px; border-radius: 3px; }
+.sk-grafik { height: 260px; border-radius: 10px; }
 /* Status */
 .fakta { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin: 0 0 16px; }
 .fakta > div { padding: 12px 14px; border-radius: 10px; background: var(--kartu-2); min-width: 0; }

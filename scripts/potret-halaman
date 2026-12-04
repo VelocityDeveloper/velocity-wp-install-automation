@@ -52,7 +52,9 @@ const tautanTerlihat = () => [...document.querySelectorAll('a[href]')].filter((a
 }).length;
 
 (async () => {
-  const browser = await chromium.launch({ executablePath: chrome, args: ['--no-sandbox'] });
+  // VELOCITY_UKUR_PROXY: lihat referensi-desain.js (situs yang memblokir IP kantor).
+  const proxy = process.env.VELOCITY_UKUR_PROXY ? { server: process.env.VELOCITY_UKUR_PROXY } : undefined;
+  const browser = await chromium.launch({ executablePath: chrome, proxy, args: ['--no-sandbox', '--disable-gpu', '--disable-dev-shm-usage'] });
   // Batas keseluruhan: situs yang tidak pernah selesai tidak boleh menahan installer.
   const berhenti = setTimeout(() => { console.log('potret:timeout'); process.exit(1); }, 170000);
   try {

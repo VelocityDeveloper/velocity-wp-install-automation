@@ -22,7 +22,7 @@ function muatSkrip() {
 }
 
 function gambar() {
-  if (siap.value && wadah.value && props.row) window.AlurInstaller.render(wadah.value, props.row, { galat: props.galat })
+  if (siap.value && wadah.value && props.row) window.AlurInstaller.render(wadah.value, props.row, { galat: props.galat, zoom: true })
 }
 onMounted(async () => {
   try { await muatSkrip(); siap.value = true; gambar() } catch (e) { gagalMuat.value = e.message }
@@ -47,8 +47,22 @@ watch(() => [props.row, props.galat], gambar)
 .bagan :deep(.flow-log) { margin: -4px 0 10px; color: var(--aksen-terang); font-size: 12px; overflow-wrap: anywhere; }
 .bagan :deep(.flow-catatan) { margin: 0 0 10px; color: var(--teks-3); font-size: 12.5px; }
 .bagan :deep(.flow-legenda) { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: 10px 0 0; color: var(--teks-3); font-size: 12px; }
+.bagan :deep(.alur-bingkai) { position: relative; }
+.bagan :deep(.alur-zoom) {
+  position: absolute; top: 8px; right: 8px; z-index: 2; display: flex; align-items: center; gap: 2px; padding: 3px;
+  border: 1px solid var(--garis); border-radius: 10px; background: var(--kartu); box-shadow: 0 4px 14px rgba(0, 0, 0, .18);
+}
+.bagan :deep(.alur-zoom button) {
+  min-width: 30px; height: 28px; padding: 0 8px; border: 0; border-radius: 7px; background: transparent;
+  color: var(--teks-2); font: 600 13px/1 "Plus Jakarta Sans", sans-serif; cursor: pointer;
+}
+.bagan :deep(.alur-zoom button:hover) { background: var(--kartu-2); color: var(--teks-kuat, var(--teks)); }
+.bagan :deep(.alur-zoom button:focus-visible) { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
+.bagan :deep(.alur-zoom .alur-zoom-nilai) { min-width: 52px; font-variant-numeric: tabular-nums; font-size: 12px; }
+.bagan :deep(.alur-zoom button[data-zoom="masuk"]), .bagan :deep(.alur-zoom button[data-zoom="keluar"]) { font-size: 17px; }
+.bagan :deep(.alur-ukur) { position: relative; }
 .bagan :deep(.alur-kanvas) {
-  overflow-x: auto; overflow-y: hidden; border: 1px solid var(--garis); border-radius: 12px; cursor: grab;
+  overflow: auto; max-height: 72vh; touch-action: pan-x pan-y; overscroll-behavior: contain; border: 1px solid var(--garis); border-radius: 12px; cursor: grab;
   background: var(--panel) radial-gradient(circle, var(--garis) 1px, transparent 1.5px) 0 0 / 22px 22px;
   scrollbar-color: var(--garis) var(--panel);
 }

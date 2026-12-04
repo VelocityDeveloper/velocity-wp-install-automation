@@ -17,6 +17,7 @@ const ServerGuard = () => import('./views/ServerGuard.vue')
 const ServerLog = () => import('./views/ServerLog.vue')
 const ServerReputasi = () => import('./views/ServerReputasi.vue')
 const ServerPantau = () => import('./views/ServerPantau.vue')
+const ServerSpam = () => import('./views/ServerSpam.vue')
 const Installer = () => import('./views/Installer.vue')
 const Susulan = () => import('./views/Susulan.vue')
 const InstallerLaravel = () => import('./views/InstallerLaravel.vue')
@@ -25,6 +26,7 @@ const Paket = () => import('./views/Paket.vue')
 const AiModel = () => import('./views/AiModel.vue')
 const Token = () => import('./views/Token.vue')
 const TokenProyek = () => import('./views/TokenProyek.vue')
+const TokenBot = () => import('./views/TokenBot.vue')
 const Projects = () => import('./views/Projects.vue')
 const Staging = () => import('./views/Staging.vue')
 const Tutorial = () => import('./views/Tutorial.vue')
@@ -55,6 +57,7 @@ const routes = [
   { path: '/server/log', component: ServerLog, meta: { judul: 'Log · VelocityGuard' } },
   { path: '/server/reputasi', component: ServerReputasi, meta: { judul: 'Reputasi IP · VelocityGuard' } },
   { path: '/server/pantau', component: ServerPantau, meta: { judul: 'Pantauan Realtime · VelocityGuard' } },
+  { path: '/server/spam', component: ServerSpam, meta: { judul: 'Spam · VelocityGuard' } },
   { path: '/server/velocityguard', component: ServerGuard, meta: { judul: 'VelocityGuard' } },
   { path: '/security', component: Security, meta: { judul: 'Security' } },
   // Installer bersub-menu per jenis aplikasi; alamat lama /installer & /installer/susulan dialihkan
@@ -67,6 +70,7 @@ const routes = [
   { path: '/ai', component: AiModel, meta: { judul: 'AI Model' } },
   { path: '/token', component: Token, meta: { judul: 'Token Usage' } },
   { path: '/token/proyek', component: TokenProyek, meta: { judul: 'Token per Project' } },
+  { path: '/token/bot-velocity', component: TokenBot, meta: { judul: 'Token bot-velocity' } },
   { path: '/paket', component: Paket, meta: { judul: 'Paket' } },
   { path: '/projects', component: Projects, meta: { judul: 'Project Lokal' } },
   { path: '/staging', component: Staging, meta: { judul: 'Staging' } },

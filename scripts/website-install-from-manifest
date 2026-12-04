@@ -784,6 +784,8 @@ secret_header=$(printf 'export WP_DB_PASSWORD=%s\nexport WP_ADMIN_PASSWORD=%s\n'
 if [[ -n "$GITHUB_TOKEN" ]]; then
   secret_header+=$(printf '\nexport GITHUB_TOKEN=%s\n' "$(sq "$GITHUB_TOKEN")")
 fi
+# Disalin untuk baris login_wp_admin= di manifest sesudah berhasil (lihat bawah).
+LOGIN_WP_PASSWORD=$ADMIN_PASSWORD
 # clear local secret vars
 unset DB_PASSWORD ADMIN_PASSWORD GITHUB_TOKEN
 
@@ -799,4 +801,23 @@ rc=$?
 if (( rc != 0 )); then
   printf '{"status":"error","error":"remote_failed","domain":"%s","exit_code":%d}\n' "${cfg[domain]}" "$rc"; exit $rc
 fi
+# Data login wp-admin ditulis sebagai satu baris tersendiri di manifest <domain>.txt
+# (permintaan user 2026-12-02: dulu login WP harus dicari di catatan hosting dan
+# username staging tidak tertulis di mana pun). Manifest 640 root; baris lama diganti.
+LOGIN_URL="${SITE_URL%/}/wp-admin/" LOGIN_USER="${cfg[admin_user]}" LOGIN_EMAIL="${cfg[admin_email]}" \
+LOGIN_PASS="$LOGIN_WP_PASSWORD" python3 - "$MANIFEST" <<'PY' >&2 || echo "login_wp_admin_gagal_ditulis" >&2
+import os, sys
+from pathlib import Path
+p = Path(sys.argv[1])
+e = os.environ
+baris = (f"login_wp_admin={e['LOGIN_URL']} | username: {e['LOGIN_USER']} | email: {e['LOGIN_EMAIL']}"
+         f" | password: {e['LOGIN_PASS']}")
+lines = [l for l in p.read_text().splitlines() if not l.startswith('login_wp_admin=')]
+tmp = p.with_suffix('.txt.tmp')
+tmp.write_text('\n'.join(lines + [baris]) + '\n')
+os.chmod(tmp, 0o640)
+os.replace(tmp, p)
+print('login_wp_admin ditulis ke manifest')
+PY
+unset LOGIN_WP_PASSWORD
 printf '{"status":"applied","domain":"%s","backup_dir":"/home/%s/backup"}\n' "${cfg[domain]}" "${cfg[da_user]}"

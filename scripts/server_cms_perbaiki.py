@@ -54,6 +54,8 @@ VD_INTI_CORE = '/usr/local/share/vd-wp/core'
 # Satu grup dinaikkan bersama agar add-on tetap cocok dengan bb-plugin.
 PAKET = '/usr/local/share/vd-wp/paket'
 PAKET_GRUP = ('bb-plugin', 'bb-theme-builder', 'bb-ultimate-addon')
+# Plugin Velocity dengan updater sendiri (bukan wordpress.org): hanya terbaca bila plugin itu dimuat saat wp-cli jalan
+KUSTOM = ('velocity-addons',)
 
 
 def lapor(obj):
@@ -125,10 +127,18 @@ def _siapkan_wp(versi):
     return [php] + flag + [phar]
 
 
-def wp(user, akar, wpcli, args, batas=BATAS_WP):
+def wp(user, akar, wpcli, args, batas=BATAS_WP, muat=None):
+    """muat = plugin yang tetap dimuat, beserta tema (info update velocity-addons datang dari tema velocity
+    inc/class-autoupdate.php); plugin lain tetap dilewati."""
     sebagai = ['runuser', '-u', user, '--'] if shutil.which('runuser') else ['sudo', '-u', user]
     env = ['env', 'HOME=/home/' + user, 'PATH=/usr/local/bin:/usr/bin:/bin', 'WP_CLI_CACHE_DIR=/tmp/vd-wpcli-' + user]
-    return jalan(sebagai + env + wpcli + ['--path=' + akar, '--skip-plugins', '--skip-themes', '--no-color'] + args, batas, cwd='/tmp')
+    lewati, tema = '--skip-plugins', ['--skip-themes']
+    if muat is not None:  # () = tema dimuat, semua plugin tetap dilewati
+        tema = []
+    if muat:
+        semua = wp(user, akar, wpcli, ['plugin', 'list', '--field=name'], batas)[1].split()
+        lewati = '--skip-plugins=' + ','.join(x for x in semua if x not in muat)
+    return jalan(sebagai + env + wpcli + ['--path=' + akar, lewati] + tema + ['--no-color'] + args, batas, cwd='/tmp')
 
 
 # ---------- Cadangan ----------
@@ -289,6 +299,69 @@ def hidup(kode):
     return 0 < kode < 500
 
 
+# ---------- Uji tampilan (halaman 200 tapi rusak) ----------
+RE_ASET = re.compile(r'<link\b[^>]*\brel=["\']?stylesheet[^>]*>|<script\b[^>]*\bsrc=[^>]*>', re.I)
+RE_URL_ASET = re.compile(r'\b(?:href|src)=["\']([^"\']+)["\']', re.I)
+# Pesan PHP yang tercetak ke halaman (display_errors), mis. sesudah naik PHP 8
+RE_PESAN_PHP = re.compile(r'(?:<b>)?(?:Fatal error|Parse error|Warning|Deprecated|Notice)(?:</b>)?:\s.{0,200}? on line (?:<b>)?\d+', re.I)
+MAKS_ASET = 30
+
+
+def sidik_tampilan(html, domain, sub, ip):
+    """Ringkasan beranda untuk dibandingkan sebelum/sesudah: ukuran, teks, jumlah aset, elemen kunci, status CSS/JS
+    milik situs sendiri, dan pesan PHP yang tercetak."""
+    teks = re.sub(r'\s+', ' ', re.sub(r'<[^>]+>', ' ', re.sub(r'(?is)<(script|style|noscript)\b.*?</\1>', ' ', html)))
+    polos = domain[4:] if domain.startswith('www.') else domain
+    host = {domain, polos, 'www.' + polos}
+    aset = {}
+    for tag in RE_ASET.findall(html):
+        m = RE_URL_ASET.search(tag)
+        if not m:
+            continue
+        u = m.group(1).replace('&amp;', '&')
+        u = 'https:' + u if u.startswith('//') else 'https://%s%s' % (domain, u) if u.startswith('/') else u
+        h = re.match(r'^https?://([^/:]+)', u)
+        if h and h.group(1).lower() in host and len(aset) < MAKS_ASET:
+            aset[re.sub(r'([?&])(ver|v)=[^&]*', r'\1', u)] = u  # kunci tanpa ?ver= (berubah sesudah update)
+    status = {}
+    for k, u in aset.items():
+        h = re.match(r'^(https?)://([^/:]+)', u)
+        cmd = ['curl', '-sk', '-o', '/dev/null', '-r', '0-0', '-w', '%{http_code}', '-A', UA, '--max-time', '10']
+        if ip:
+            cmd += ['--resolve', '%s:%d:%s' % (h.group(2), 443 if h.group(1) == 'https' else 80, ip)]
+        out = jalan(cmd + [u], 20)[1]
+        status[k] = int(out) if out.isdigit() else 0
+    return {'html': len(html), 'teks': len(teks), 'judul': (re.search(r'(?is)<title[^>]*>(.*?)</title>', html) or [None, ''])[1].strip()[:150],
+            'css': len(re.findall(r'<link\b[^>]*\brel=["\']?stylesheet', html, re.I)), 'js': len(re.findall(r'<script\b[^>]*\bsrc=', html, re.I)),
+            'img': len(re.findall(r'<img\b', html, re.I)),
+            'elemen': sorted(e for e in ('header', 'nav', 'footer', 'main') if re.search(r'<%s\b' % e, html, re.I)),
+            'aset': status, 'php': len(RE_PESAN_PHP.findall(html))}
+
+
+def banding_tampilan(a, b):
+    """Daftar masalah tampilan sesudah update (kosong = sama). Ambang longgar: konten dinamis (berita/slider) boleh berubah."""
+    if not a or not b or not a.get('html'):
+        return []
+    m = []
+    for k, nama in (('html', 'ukuran HTML'), ('teks', 'teks halaman')):
+        if a[k] >= 2000 and b[k] < a[k] * 0.7:
+            m.append('%s turun %d%% (%d → %d)' % (nama, round(100 - 100 * b[k] / a[k]), a[k], b[k]))
+    for k, nama in (('css', 'CSS'), ('js', 'JS'), ('img', 'gambar')):
+        if a[k] >= 3 and b[k] < a[k] * 0.7:
+            m.append('jumlah %s turun %d → %d' % (nama, a[k], b[k]))
+    hilang = [e for e in a['elemen'] if e not in b['elemen']]
+    if hilang:
+        m.append('elemen hilang: ' + ', '.join(hilang))
+    if a['judul'] and not b['judul']:
+        m.append('judul halaman kosong')
+    rusak = [k for k, v in b['aset'].items() if not 200 <= v < 400 and 200 <= a['aset'].get(k, 200) < 400]
+    if rusak:
+        m.append('aset gagal dimuat (%d): %s' % (len(rusak), ', '.join(re.sub(r'^https?://[^/]+', '', x)[:80] for x in rusak[:5])))
+    if b['php'] > a['php']:
+        m.append('pesan PHP baru tercetak di halaman (%d)' % (b['php'] - a['php']))
+    return m
+
+
 # ---------- Pengaman sebelum update ----------
 
 def baca_conf(path):
@@ -417,6 +490,18 @@ def versi_plugin(akar, slug):
     return None
 
 
+def tema_info(akar, slug):
+    """(versi, induk) dari style.css tema."""
+    try:
+        with open(os.path.join(akar, 'wp-content', 'themes', slug, 'style.css'), errors='ignore') as f:
+            teks = f.read(8192)
+    except OSError:
+        return None, None
+    v = re.search(r'^[ \t/*#@]*Version:\s*([0-9][0-9.]*)', teks, re.M)
+    i = re.search(r'^[ \t/*#@]*Template:\s*([\w.-]+)', teks, re.M)
+    return (v.group(1) if v else None), (i.group(1) if i else None)
+
+
 def vt(v):
     return tuple(int(x) for x in re.findall(r'\d+', str(v or ''))[:4])
 
@@ -436,7 +521,7 @@ def periksa(user, akar, s, k, header, sisa):
     untuk dialog) | kosong. Kembalikan (info, plugin, tema, core: 'minor'/'terbaru'/False, sisa)."""
     mode = 'minor' if s.get('core') is True else s.get('core')
     baru = wp_terbaru() if mode in ('terbaru', 'cek') else {}
-    php, sumber = php_web(user, s.get('domain') or '', header)
+    php, sumber = php_web(user, s.get('induk') or s.get('domain') or '', header)
     wpv = versi_wp(akar)
     info = {'php': php, 'php_sumber': sumber, 'wp': wpv, 'sisa_mb': None if sisa is None else round(sisa, 1), 'keputusan': []}
     plugin = [x for x in s.get('plugin') or [] if RE_SLUG.match(x)][:40]
@@ -525,7 +610,7 @@ def cek(p):
         if not akar:
             out.append({'path': s.get('path'), 'error': 'path_tidak_sah'})
             continue
-        kode, hdr, html = ambil(s.get('domain') or '', s.get('sub') or '', ip_domain(user, s.get('domain') or ''))
+        kode, hdr, html = ambil(s.get('domain') or '', s.get('sub') or '', ip_domain(user, s.get('induk') or s.get('domain') or ''))
         info, _, _, _, sisa = periksa(user, akar, s, kredensial(akar), hdr, sisa)
         info.update(path=akar, http=kode, kirki_css=len(css_kirki(html)))
         out.append(info)
@@ -561,7 +646,7 @@ def satu_situs(user, s, wpcli, tanda, oleh):
         hasil['error'] = 'path_tidak_sah'
         return hasil
     domain = s.get('domain') or ''
-    ip = ip_domain(user, domain)
+    ip = ip_domain(user, s.get('induk') or domain)
     hasil['http_sebelum'], hdr, html = ambil(domain, s.get('sub') or '', ip)
     k = kredensial(akar)
     if not k:
@@ -573,8 +658,33 @@ def satu_situs(user, s, wpcli, tanda, oleh):
     if not (plugin or tema or core):
         hasil.update(ok=True, kosong=True)
         return hasil
+    hasil['tampilan'] = {'sebelum': sidik_tampilan(html, domain, s.get('sub') or '', ip) if hidup(hasil['http_sebelum']) else None}
     wpcli = siapkan_wp(hasil['cek'].get('php')) or wpcli
     hasil['php_cli'] = wpcli[0]
+    # Tema induk velocity selalu ikut diperbarui, paling awal (velocity-addons baru butuh induk baru: fatal justg_share);
+    # child theme & tema lain paling akhir, sesudah plugin & inti (permintaan admin 2 Des 2026)
+    if folder_komponen(akar, 'theme', 'velocity') and 'velocity' not in tema:
+        tema = ['velocity'] + tema
+    tema_induk = [x for x in tema if x == 'velocity']
+    tema_lain = [x for x in tema if x != 'velocity']
+    # Child theme (berisi kustomisasi situs) tidak pernah diperbarui otomatis. Bila child (anak velocity / yang diminta) punya
+    # versi baru: SELURUH perubahan situs ditunda sebelum apa pun diubah — induk & child baru bisa saling butuh, cek manual dulu.
+    # Tanpa versi baru: lanjut, child dilewati (permintaan admin 2 Des 2026).
+    dir_tema = os.path.join(akar, 'wp-content', 'themes')
+    anak = sorted({x for x in (os.listdir(dir_tema) if os.path.isdir(dir_tema) else ())
+                   if tema_info(akar, x)[1] == 'velocity' and 'velocity' in tema_induk} | {x for x in tema_lain if tema_info(akar, x)[1]})
+    if anak:
+        out = wp(user, akar, wpcli, ['theme', 'list', '--fields=name,update_version', '--format=csv'], muat=())[1]
+        tersedia = dict(b.strip().lstrip('\ufeff').split(',', 1) for b in out.splitlines()[1:] if ',' in b)
+        ada = {x: tersedia[x] for x in anak if tersedia.get(x)}
+        if ada:
+            hasil.update(ditunda=[{'slug': x, 'dari': tema_info(akar, x)[0], 'ke': v} for x, v in ada.items()],
+                         error='ditunda_child_theme',
+                         pesan='Ditunda, situs tidak diubah: child theme %s punya versi baru — cek manual dulu' % ', '.join(
+                             '%s %s → %s' % (x, tema_info(akar, x)[0], v) for x, v in ada.items()))
+            return hasil
+        tema_lain = [x for x in tema_lain if x not in anak]
+        hasil['child_dilewati'] = anak
     kirki_sebelum = css_kirki(html) if tema else {}
     folder = os.path.join(CADANGAN, re.sub(r'[^A-Za-z0-9._-]', '_', domain) or user, 'cms-perbaiki-' + tanda + (s.get('sub') or '').replace('/', '-'))
     os.makedirs(folder, mode=0o700, exist_ok=True)
@@ -600,6 +710,16 @@ def satu_situs(user, s, wpcli, tanda, oleh):
         cadangkan_inti(akar, arsip_inti)
     with open(os.path.join(folder, 'catatan.json'), 'w') as f:
         json.dump({'oleh': oleh, 'waktu': int(time.time()), 'akar': akar, 'plugin': plugin, 'tema': tema, 'core': core, 'cek': hasil['cek']}, f)
+
+    def lupa_cache_velocity():
+        # Updater tema velocity menyimpan jawaban api.velocitydeveloper.id 12 jam (transient velocity_autoupdate_theme|plugin<versi>)
+        # → tanpa ini terpasang rilis basi (uji 2 Des: 2.7.1 padahal terbaru 2.7.5)
+        wp(user, akar, wpcli, ['eval', "global $wpdb; $wpdb->query(\"DELETE FROM {$wpdb->options} WHERE option_name LIKE '%transient%velocity_autoupdate_%'\");"])
+
+    def lupa_cache_update():
+        # Cache update_plugins masih dari versi WP lama: rilis yang butuh WP baru (CF7 6.2.6 = WP 7.1) tercatat
+        # tidak kompatibel → wp-cli menolak walau inti sudah naik (uji 2 Des 2026). Dihapus agar dicek ulang.
+        wp(user, akar, wpcli, ['transient', 'delete', 'update_plugins', '--network'])
 
     def langkah(nama, args, json_out=True, minta=()):
         kode, out, err = wp(user, akar, wpcli, args)
@@ -641,9 +761,22 @@ def satu_situs(user, s, wpcli, tanda, oleh):
     def pasang_paket(item):
         """Komponen grup Beaver tanpa rilis / gagal unduh (updater lisensi menawarkan versi tapi unduhan ditolak tanpa lisensi)
         → pasang dari paket standar, beserta add-on grup yang lebih lama."""
+        kustom = [k for k in item['komponen'] if k['status'] in ('Tidak ada rilis', 'Error') and k['slug'] in KUSTOM]
+        if kustom:
+            lupa_cache_velocity()
+        for k in kustom:
+            # Hasil dibaca dari versi berkas: dengan tema velocity dimuat, keluaran wp-cli hanya BOM (JSON hilang)
+            lama = versi_plugin(akar, k['slug'])
+            wp(user, akar, wpcli, ['plugin', 'update', k['slug']], muat=(k['slug'],))
+            baru = versi_plugin(akar, k['slug'])
+            if lama and baru and vt(baru) > vt(lama):
+                k.update(dari=lama, ke=baru, status='Updated', sumber='updater Velocity', alasan='')
         pv = paket_versi()
         butuh = [k for k in item['komponen'] if k['status'] in ('Tidak ada rilis', 'Error') and k['slug'] in pv]
         if not butuh:
+            if all(k['status'] in ('Updated', 'Up to date') for k in item['komponen']):
+                item.update(ok=True)
+                item.pop('catatan', None)
             return
         for slug in PAKET_GRUP:
             lama = versi_plugin(akar, slug)
@@ -667,11 +800,54 @@ def satu_situs(user, s, wpcli, tanda, oleh):
                 if os.path.isfile(f) and not os.path.islink(f) and n.endswith(('.css', '.js')):
                     os.unlink(f)
 
+    def gabung_ulang(p1, u):
+        """Plugin yang gagal di langkah pertama tapi berhasil sesudah inti naik: langkah pertama tidak dihitung gagal lagi."""
+        baru = {k['slug']: k for k in u['komponen'] if k['status'] == 'Updated'}
+        for k in p1['komponen']:
+            if k['status'] != 'Updated' and k['slug'] in baru:
+                k.update(baru[k['slug']], catatan='sesudah inti naik')
+        if all(k['status'] in ('Updated', 'Up to date') for k in p1['komponen']):
+            p1.update(ok=True, pesan='semua plugin terbaru (sebagian sesudah inti naik)')
+            p1.pop('catatan', None)
+
+    def perbarui_tema(nama, daftar):
+        """Tema keluarga velocity: updater-nya ada di tema itu sendiri (api.velocitydeveloper.id) → tema dimuat, hasil
+        dibaca dari versi style.css. Tema lain (wordpress.org): wp-cli biasa tanpa memuat tema."""
+        vel = [x for x in daftar if x == 'velocity' or tema_info(akar, x)[1] == 'velocity']
+        lain = [x for x in daftar if x not in vel]
+        if lain:
+            langkah(nama, ['theme', 'update'] + lain + ['--format=json'], minta=lain)
+        if not vel:
+            return
+        item = {'langkah': nama + '-velocity' if lain else nama, 'ok': True, 'komponen': []}
+        lupa_cache_velocity()
+        for slug in vel:
+            lama = baru = tema_info(akar, slug)[0]
+            # API velocity naik bertahap (2.6.2 → 2.7.1 → 2.7.5, uji 2 Des 2026): ulangi sampai tidak naik lagi
+            for _ in range(3):
+                kode, out, err = wp(user, akar, wpcli, ['theme', 'update', slug], muat=())
+                v = tema_info(akar, slug)[0]
+                if kode != 0 or not v or vt(v) <= vt(baru):
+                    break
+                baru = v
+            baris = [b.strip().lstrip('\ufeff') for b in (out + '\n' + err).splitlines() if b.strip().lstrip('\ufeff')]
+            if lama and baru and vt(baru) > vt(lama):
+                k = {'slug': slug, 'dari': lama, 'ke': baru, 'status': 'Updated', 'sumber': 'updater Velocity'}
+            elif kode == 0:
+                k = {'slug': slug, 'dari': lama, 'ke': None, 'status': 'Up to date'}
+            else:
+                k = {'slug': slug, 'dari': lama, 'ke': None, 'status': 'Error',
+                     'alasan': next((b for b in baris if re.search(r'Fatal|Error', b)), (baris or [''])[-1])[:300]}
+                item['ok'] = False
+            item['komponen'].append(k)
+        item['pesan'] = ', '.join('%s %s' % (k['slug'], k['status']) for k in item['komponen'])
+        hasil['langkah'].append(item)
+
+    if tema_induk:
+        perbarui_tema('tema-induk', tema_induk)
     if plugin:
         p1 = langkah('plugin', ['plugin', 'update'] + plugin + ['--format=json'], minta=plugin)
         pasang_paket(p1)
-    if tema:
-        langkah('tema', ['theme', 'update'] + tema + ['--format=json'], minta=tema)
     if core and bersama:
         # Inti bersama immutable: wp core update gagal. vd-wp-inti ganti = tukar symlink + update-db + uji, kembali otomatis
         ke = versi_cabang(inti_lama) if core == 'minor' else wp_terbaru().get('version')
@@ -686,7 +862,10 @@ def satu_situs(user, s, wpcli, tanda, oleh):
         if c['ok']:
             sisa = [x['slug'] for x in (p1['komponen'] if plugin else []) if x['status'] != 'Updated']
             if sisa:
-                pasang_paket(langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa))
+                lupa_cache_update()
+                u = langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa)
+                pasang_paket(u)
+                gabung_ulang(p1, u)
     elif core:
         c = langkah('inti', ['core', 'update'] + (['--minor'] if core == 'minor' else []), False)
         if c['ok']:
@@ -694,19 +873,34 @@ def satu_situs(user, s, wpcli, tanda, oleh):
             # Plugin yang menunggu inti lebih baru (mis. CF7 butuh WP 7.1) dicoba sekali lagi
             sisa = [x['slug'] for x in (p1['komponen'] if plugin else []) if x['status'] != 'Updated']
             if sisa:
-                langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa)
+                lupa_cache_update()
+                u = langkah('plugin-ulang', ['plugin', 'update'] + sisa + ['--format=json'], minta=sisa)
+                pasang_paket(u)
+                gabung_ulang(p1, u)
+    if tema_lain:
+        perbarui_tema('tema', tema_lain)
     m = os.path.join(akar, '.maintenance')
     if os.path.isfile(m):
         os.unlink(m)
 
     hasil['http_sesudah'], _, html = ambil(domain, s.get('sub') or '', ip)
-    if hidup(hasil['http_sebelum']) and not hidup(hasil['http_sesudah']) and (plugin or tema or core == 'terbaru' or (core and bersama)):
+    # Halaman tetap 200 tapi tampilan rusak (CSS/JS 404, konten/elemen hilang, pesan PHP) = diperlakukan seperti mati
+    if hasil['tampilan']['sebelum'] and hidup(hasil['http_sesudah']):
+        hasil['tampilan']['sesudah'] = sidik_tampilan(html, domain, s.get('sub') or '', ip)
+        hasil['tampilan']['masalah'] = banding_tampilan(hasil['tampilan']['sebelum'], hasil['tampilan']['sesudah'])
+    tampilan_rusak = bool(hasil['tampilan'].get('masalah'))
+
+    def masih_rusak():
+        """Sesudah plugin/tema dipulihkan: beranda masih mati, atau tampilan masih beda dari sebelum update."""
+        kode, _, h = ambil(domain, s.get('sub') or '', ip)
+        return not hidup(kode) or bool(tampilan_rusak and banding_tampilan(hasil['tampilan']['sebelum'], sidik_tampilan(h, domain, s.get('sub') or '', ip)))
+    if hidup(hasil['http_sebelum']) and (not hidup(hasil['http_sesudah']) or tampilan_rusak) and (plugin or tema or core == 'terbaru' or (core and bersama)):
         try:
             if plugin or tema:
                 kembalikan(akar, arsip)
             # Inti bersama: hanya bila situs masih mati sesudah plugin/tema dipulihkan. vd-wp-inti menguji juga versi lama;
             # ditolak = situs tetap error di versi lama → penyebab bukan inti, inti baru dibiarkan
-            if core and bersama and inti_lama and versi_wp(akar) != inti_lama and not hidup(cek_http(domain, s.get('sub') or '', ip)):
+            if core and bersama and inti_lama and versi_wp(akar) != inti_lama and masih_rusak():
                 k = langkah_root('inti-kembali', [VD_INTI, 'ganti', user, bersama, inti_lama])
                 hasil['inti_dikembalikan'] = k['ok']
                 if not k['ok']:
@@ -721,6 +915,9 @@ def satu_situs(user, s, wpcli, tanda, oleh):
             hasil['dikembalikan'] = False
             hasil['pesan'] = ('gagal mengembalikan: %s' % e)[:200]
         hasil['http_akhir'] = cek_http(domain, s.get('sub') or '', ip)
+        if tampilan_rusak:
+            hasil['tampilan']['akhir'] = banding_tampilan(hasil['tampilan']['sebelum'], sidik_tampilan(
+                ambil(domain, s.get('sub') or '', ip)[2], domain, s.get('sub') or '', ip))
     hilang = {i: c for i, c in kirki_sebelum.items() if i not in css_kirki(html)}
     if hilang and hidup(hasil['http_sesudah']) and not hasil.get('dikembalikan'):
         css = '\n/* Dipulihkan %s VelocityGuard: CSS Kirki (%s) hilang sesudah update tema */\n%s\n' % (

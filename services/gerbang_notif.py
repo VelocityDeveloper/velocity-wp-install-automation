@@ -39,6 +39,7 @@ LABEL = {
     'judi_ai': 'Analisis AI judi (tanpa eskalasi)',
     'lonjakan_mulai': 'Lonjakan trafik (tertahan dedup)',
     'lonjakan_reda': 'Lonjakan trafik singkat (<30 mnt, tanpa 5xx)',
+    'akun_bobol': 'Akun email dibobol (tertahan dedup)',
     'lain': 'Lain-lain',
 }
 
@@ -104,6 +105,8 @@ def syarat(jenis, fakta=None, keadaan=None, server=''):
         return bool(f.get('eskalasi'))  # situs_judi/diretas, yakin ≥ YAKIN_JUDI, suspend/karantina dijalankan
     if jenis == 'lonjakan_mulai':
         return f.get('menit', 0) > 30 or bool(f.get('ada_5xx'))
+    if jenis == 'akun_bobol':
+        return True  # tiap akun dibobol (ditahan/dicatat/dilepas) dikirim, dedup 6 jam per akun
     if jenis == 'lonjakan_reda':
         return bool(f.get('mulai_terkirim'))
     return False  # positif_palsu, lain → ringkasan

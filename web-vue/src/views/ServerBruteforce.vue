@@ -358,7 +358,7 @@ const ringkasSetelan = (s) => Object.entries(s || {}).map(([k, v]) => `${lokal.v
             <legend><label class="cek"><input v-model="a.aktif" type="checkbox"> {{ lokal.label[k] }}</label></legend>
             <small class="redup">{{ ATURAN_KET[k] }}</small>
             <div class="dua">
-              <label class="isian"><span>Ambang (hit per jendela)</span><input v-model.number="a.ambang" type="number" min="2" max="500" :disabled="!a.aktif" required></label>
+              <label class="isian"><span>Ambang (hit per jendela)</span><input v-model.number="a.ambang" type="number" min="1" max="500" :disabled="!a.aktif" required></label>
               <label class="isian"><span>Lama blokir</span>
                 <select v-model.number="a.durasi" :disabled="!a.aktif"><option v-for="d in lokal.durasi_boleh" :key="d" :value="d">{{ durasiLabel(d) }}</option></select>
               </label>

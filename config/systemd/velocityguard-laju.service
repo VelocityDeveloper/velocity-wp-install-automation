@@ -1,0 +1,8 @@
+[Unit]
+Description=VelocityGuard: daftar putih rem laju per IP nginx (laju-putih.geo) + jaga include
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/sbin/velocityguard-laju
+Nice=10
+TimeoutStartSec=600

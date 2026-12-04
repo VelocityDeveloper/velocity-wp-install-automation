@@ -1666,9 +1666,9 @@ def setuju_klien(kode, payload, ip=''):
 
 def path_contoh(slug, nama):
     """Berkas mockup untuk pratinjau di dashboard (index.html, dashboard.html, aset/gambar-N.ext) atau None."""
-    # demo buatan sesi Claude memakai app.css/app.js/konsep.html terpisah di akar contoh/
+    # demo buatan sesi Claude memakai app.css/app.js/konsep.html terpisah di akar contoh/ (+ gambar di contoh/img/)
     if nama not in CONTOH_HALAMAN and not re.fullmatch(r'aset/(gambar|foto)-\d{1,2}\.(png|jpe?g|webp|gif)', nama or '') \
-            and not re.fullmatch(r'[A-Za-z0-9_-]{1,60}\.(css|js|html|png|jpe?g|webp)', nama or ''):
+            and not re.fullmatch(r'(img/)?[A-Za-z0-9_-]{1,60}\.(css|js|html|png|jpe?g|webp)', nama or ''):  # img/ = gambar demo sesi Claude
         return None
     p = folder_contoh(slug) / nama
     return p if p.is_file() else None

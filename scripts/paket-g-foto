@@ -43,6 +43,9 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import gambar_ai  # noqa: E402
+
 GENERATED_DIR = Path('/var/lib/velocity/ai/generated')
 OPENVERSE = 'https://api.openverse.org/v1/images/'
 UA = {'User-Agent': 'velocity-installer/1.0 (+https://velocitydeveloper.com)'}
@@ -661,6 +664,18 @@ def judul_foto(r):
     return 'judul:' + re.sub(r'\W+', ' ', str(r.get('title') or r.get('url'))).strip().lower()
 
 
+def pilih_foto_ai(slot, isi):
+    """Hero/tentang/layanan dibuat ChatGPT (user 2026-11-24) -> {kunci: (pilihan, 'gambar-ai')}.
+    Produk & galeri tidak: gambar karangan bisa disangka barang/kegiatan asli klien."""
+    hasil = {}
+    for kunci, kata, judul in slot:
+        if kunci in ('hero', 'tentang') or kunci.startswith('layanan-'):
+            p = gambar_ai.pilihan(gambar_ai.prompt_slot(isi, judul or kunci, kata or judul), judul or kunci)
+            if p:
+                hasil[kunci] = (p, 'gambar-ai')
+    return hasil
+
+
 def pilih_foto(slot, isi, ov, ai=None):
     """Tentukan foto untuk slot kosong. Dengan AI kalau ada; tanpa AI memakai
     pencocokan kata kunci penting pada judul/tag sebagai cadangan."""
@@ -745,6 +760,8 @@ def kredit_foto(r):
     ber-caption yang benar — sumber/kredit, bukan peristiwa karangan)."""
     judul = re.sub(r'\s+', ' ', str(r.get('title') or '')).strip()[:90]
     pembuat = re.sub(r'\s+', ' ', str(r.get('creator') or '')).strip()[:60]
+    if r.get('license') == 'ai':
+        return 'Ilustrasi dibuat dengan AI'
     lisensi = {'cc0': 'CC0', 'pdm': 'Public Domain', 'pexels': 'Pexels'}.get(str(r.get('license') or '').lower(), str(r.get('license') or ''))
     bagian = [f'Foto ilustrasi: {judul}' if judul else 'Foto ilustrasi']
     if pembuat:
@@ -840,7 +857,7 @@ def foto_berita(cfg, domain, isi, key, coba, manifest, ganti=False):
            # --ganti-artikel: foto contoh bank foto (_velocity_foto_contoh non-Pexels) atau sampul ilustrasi
            # installer dicarikan ulang; foto klien/unggahan orang tidak pernah disentuh.
            " if ($lama) { if (!$ganti) { continue; } $j = json_decode((string) get_post_meta($lama, '_velocity_foto_contoh', true), true);"
-           " $contoh = is_array($j) && (($j['lisensi'] ?? '') !== 'pexels');"
+           " $contoh = is_array($j) && !in_array(($j['lisensi'] ?? ''), array('pexels', 'ai'), true);"
            " $sampul = (bool) preg_match('#/sampul-[0-9]+\\.[a-z]+$#', (string) get_attached_file($lama));"
            " if (!$contoh && !$sampul) { continue; } }"
            " $k = get_the_category($p->ID);"
@@ -884,7 +901,15 @@ def foto_berita(cfg, domain, isi, key, coba, manifest, ganti=False):
     ov, px, sudah, rencana = Openverse(), Pexels(), set(), []
     if px.aktif:
         print('foto: sumber utama Pexels, cadangan Openverse/Commons')
+    if coba:
+        print('foto: --coba tidak membuat gambar AI (berbayar), rencana di bawah = cadangan bank foto')
     for a in artikel:
+        # Gambar AI dulu (user 2026-11-24); gagal/batas habis -> bank foto seperti sebelumnya.
+        p = None if coba else gambar_ai.pilihan(gambar_ai.prompt_artikel(a['judul'], a['rubrik']), a['judul'])
+        if p:
+            rencana.append((a, p, 'gambar-ai'))
+            print(f"foto: {a['id']:>5} {a['judul'][:48]:48} <- gambar AI")
+            continue
         cadangan = next((v for k, v in CADANGAN_RUBRIK.items() if k in a['rubrik'].lower()), '')
         pilihan, dipakai = None, ''
         # "clinic interior, healthcare technology, ..." dicari per frasa: seluruh daftar sebagai
@@ -940,7 +965,10 @@ def foto_berita(cfg, domain, isi, key, coba, manifest, ganti=False):
         for a, pilihan, q in rencana:
             nama = f"berita-{a['id']}.jpg"  # selalu JPEG terkompres (kecilkan_jpeg)
             try:
-                unduh(pilihan['url'], Path(tmp) / nama)
+                if pilihan['url'].startswith('ai:'):
+                    shutil.copyfile(pilihan['path'], Path(tmp) / nama)
+                else:
+                    unduh(pilihan['url'], Path(tmp) / nama)
                 kecilkan_jpeg(Path(tmp) / nama)
                 siap.append((a, pilihan, q, nama))
             except Exception as e:
@@ -1141,6 +1169,8 @@ echo wp_json_encode(array('prefix' => $prefix, 'terisi' => $terisi, 'contoh' => 
         peta[kunci] = contoh_lama[kunci]
     sisa = [s for s in sisa if s[0] not in contoh_lama]
     dipilih = dict(dari_compro)
+    dipilih.update(pilih_foto_ai(sisa, isi) if sisa and not coba else {})
+    sisa = [s for s in sisa if s[0] not in dipilih]
     dipilih.update(pilih_foto(sisa, isi, ov, ai) if sisa else {})
     for kunci, kata, judul in perlu:
         if kunci not in dipilih:
@@ -1167,7 +1197,7 @@ echo wp_json_encode(array('prefix' => $prefix, 'terisi' => $terisi, 'contoh' => 
             ekstensi = Path(urllib.parse.urlparse(pilihan['url']).path).suffix.lower() or '.jpg'
             lokal = tmp / f'{kunci}{ekstensi if ekstensi in (".jpg", ".jpeg", ".png", ".webp") else ".jpg"}'
             try:
-                if pilihan['url'].startswith('compro:'):
+                if pilihan['url'].startswith(('compro:', 'ai:')):
                     shutil.copyfile(pilihan['path'], lokal)
                 else:
                     unduh(pilihan['url'], lokal)

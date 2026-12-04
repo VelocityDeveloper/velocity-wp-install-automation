@@ -1,0 +1,157 @@
+#!/usr/bin/env python3
+"""VelocityGuard: rem laju per IP untuk request non-statis (yang bisa membangunkan PHP-FPM), di nginx sebelum PHP.
+
+Ukur log sanke 27 Nov 2026 (±10 jam, 826 rb request non-statis dari 158 rb IP), simulasi leaky bucket:
+  10 r/s burst 200 → 4 IP ditolak, semuanya penyerang (brute OJS 3.1.81.217, brute wp-login 170.64.192.18,
+  pemindai Go-http-client 136.116.92.30, pemindai .bak 34.178.6.65). Pengguna CBT sekolah (/proktor, ±1.000 req),
+  pembaca feed (61 rb req/5 situs) & pembaca berita: 0 tolakan. 5 r/s burst 30 menolak 37 IP (termasuk pengguna sah).
+  IP server sendiri (wp-cron loopback, 90 rb req/2.158 domain) WAJIB dikecualikan.
+
+Berkas:
+  /etc/nginx/velocity/laju-ip.conf   level http (include dari /etc/nginx/nginx-includes.conf): geo + map + limit_req
+  /etc/nginx/velocity/laju-putih.geo IP yang tidak direm, ditulis skrip ini dari ip-putih/ip-mesin-pencari/
+                                     ip-ai-pencarian (WAF), csf.allow/csf.ignore, IP server, DDNS kantor
+Status tolak = limit_req_status yang sudah ada di nginx-includes.conf (429); log level warn di error.log nginx.
+
+Skrip ini (timer tiap 10 mnt): tulis ulang laju-putih.geo + laju-ip.conf + pastikan include; reload nginx HANYA bila
+ada yang berubah (reload sanke mahal, lewat velocity-nginx-reload).
+
+Pemakaian:
+  velocityguard-laju            # jalankan
+  velocityguard-laju --kering   # cetak jumlah entri, tanpa menulis
+  velocityguard-laju --uji-mandiri
+Batal: matikan timer, hapus baris include laju-ip.conf di /etc/nginx/nginx-includes.conf, reload nginx.
+"""
+import ipaddress
+import os
+import socket
+import subprocess
+import sys
+import time
+
+V = "/etc/nginx/velocity"
+KONF = f"{V}/laju-ip.conf"
+GEO = f"{V}/laju-putih.geo"
+INCLUDES = "/etc/nginx/nginx-includes.conf"
+BARIS = f"include {KONF};  # VelocityGuard rem laju per IP\n"
+LOG = "/var/log/velocityguard-laju.log"
+RATE, BURST = os.environ.get("VG_LAJU_RATE", "10r/s"), os.environ.get("VG_LAJU_BURST", "200")
+SUMBER = ["/etc/velocity-waf/ip-putih.txt", "/etc/velocity-waf/ip-mesin-pencari.txt",
+          "/etc/velocity-waf/ip-ai-pencarian.txt", "/etc/csf/csf.allow", "/etc/csf/csf.ignore"]
+DDNS = ["ip-kantor.velocity.ai.id"]
+
+ISI_KONF = f"""# VelocityGuard 27 Nov 2026: rem laju per IP untuk request non-statis (lihat velocityguard-laju).
+geo $vg_laju_putih {{
+    default 0;
+    127.0.0.0/8 1;
+    ::1 1;
+    include {GEO};
+}}
+map $uri $vg_laju_statis {{
+    default 0;
+    "~*\\.(?:css|js|jpe?g|png|gif|webp|avif|svg|ico|woff2?|ttf|eot|map|mp4|webm|pdf|txt|xml)$" 1;
+}}
+map "$vg_laju_putih$vg_laju_statis" $vg_laju_kunci {{
+    default "";
+    "00" $binary_remote_addr;
+}}
+limit_req_zone $vg_laju_kunci zone=vg_laju:20m rate={RATE};
+limit_req zone=vg_laju burst={BURST} nodelay;
+"""
+
+
+def catat(pesan):
+    baris = f"{time.strftime('%Y-%m-%d %H:%M:%S')}\t{pesan}"
+    print(baris)
+    try:
+        with open(LOG, "a") as f:
+            f.write(baris + "\n")
+    except OSError:
+        pass
+
+
+def jaringan(teks):
+    """Baris daftar IP (format WAF / csf) -> set jaringan valid."""
+    hasil = set()
+    for l in teks.splitlines():
+        t = l.split("#", 1)[0].split()
+        if not t:
+            continue
+        s = t[0]
+        if "|" in s:  # csf.allow: tcp|in|d=22|s=1.2.3.4
+            s = next((x[2:] for x in s.split("|") if x.startswith("s=")), "")
+        try:
+            hasil.add(ipaddress.ip_network(s, strict=False))
+        except ValueError:
+            pass
+    return hasil
+
+
+def kumpulkan():
+    jar = set()
+    for p in SUMBER:
+        try:
+            jar |= jaringan(open(p, errors="replace").read())
+        except OSError:
+            pass
+    try:
+        jar |= jaringan("\n".join(subprocess.run(["hostname", "-I"], capture_output=True, text=True, timeout=10).stdout.split()))
+    except Exception:
+        pass
+    for h in DDNS:
+        try:
+            jar |= jaringan("\n".join(i[4][0] for i in socket.getaddrinfo(h, None)))
+        except OSError:
+            pass
+    jar = {n for n in jar if not n.is_loopback}  # loopback sudah di laju-ip.conf (duplikat = peringatan nginx)
+    return sorted(ipaddress.collapse_addresses(n for n in jar if n.version == 4)) + \
+        sorted(ipaddress.collapse_addresses(n for n in jar if n.version == 6))
+
+
+def tulis(p, isi):
+    try:
+        if open(p).read() == isi:
+            return False
+    except OSError:
+        pass
+    with open(p + ".tmp", "w") as f:
+        f.write(isi)
+    os.chmod(p + ".tmp", 0o644)
+    os.replace(p + ".tmp", p)
+    return True
+
+
+def jalankan(kering=False):
+    jar = kumpulkan()
+    if len(jar) < 10:  # sumber hilang/terbaca kosong: jangan kosongkan daftar putih (IP server & kantor bisa ikut direm)
+        catat(f"BATAL\tdaftar putih hanya {len(jar)} entri")
+        return
+    geo = "".join(f"{n} 1;\n" for n in jar)
+    if kering:
+        print(f"{len(jar)} jaringan putih; rate {RATE} burst {BURST}")
+        return
+    os.makedirs(V, mode=0o755, exist_ok=True)
+    ubah = [n for n, p, isi in (("geo", GEO, geo), ("konf", KONF, ISI_KONF)) if tulis(p, isi)]
+    isi = open(INCLUDES).read()
+    if KONF not in isi:
+        tulis(INCLUDES, isi.rstrip("\n") + "\n" + BARIS)
+        ubah.append("include")
+    if ubah:
+        r = subprocess.run(["systemctl", "reload", "nginx"], capture_output=True, text=True, timeout=300)
+        catat(f"UBAH\t{' '.join(ubah)}\tputih={len(jar)}\treload_rc={r.returncode} {r.stderr.strip()[:200]}")
+
+
+def _uji_mandiri():
+    j = jaringan("1.2.3.4 # x\ntcp|in|d=22|s=5.6.7.0/24\n# komentar\nbukan-ip\n2a06:98c0::/29")
+    assert ipaddress.ip_network("1.2.3.4/32") in j and ipaddress.ip_network("5.6.7.0/24") in j, j
+    assert ipaddress.ip_network("2a06:98c0::/29") in j and len(j) == 3, j
+    assert "limit_req_zone $vg_laju_kunci" in ISI_KONF and "limit_req_status" not in ISI_KONF  # status sudah ada global
+    print("uji mandiri OK")
+
+
+if __name__ == "__main__":
+    a = sys.argv[1:]
+    if a[:1] == ["--uji-mandiri"]:
+        _uji_mandiri()
+    else:
+        jalankan(kering="--kering" in a)

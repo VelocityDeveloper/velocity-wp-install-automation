@@ -175,6 +175,12 @@ if os.path.isdir(DIR):
     out['langkah'].append('cadangan ' + cadangan)
 os.makedirs(DIR, exist_ok=True)
 os.chmod(DIR, 0o755)
+# ip-reputasi.txt (aturan 7700002) diisi timer velocityguard-reputasi, bukan dari paket ini; harus ada sebelum restart
+# (berkas hilang = galat muat). Isi awal satu alamat TEST-NET agar tidak kosong.
+if not os.path.isfile(os.path.join(DIR, 'ip-reputasi.txt')):
+    with open(os.path.join(DIR, 'ip-reputasi.txt'), 'w') as f:
+        f.write('# diisi velocityguard-reputasi\n192.0.2.1\n')
+    os.chmod(os.path.join(DIR, 'ip-reputasi.txt'), 0o644)
 for nama, isi in P['berkas'].items():
     jalur = os.path.join(DIR, os.path.basename(nama))
     with open(jalur + '.baru', 'w') as f:

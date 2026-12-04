@@ -584,7 +584,7 @@ def email_notif_status():
             "SELECT status, COUNT(*) FROM email WHERE waktu >= ? AND status != 'awal' GROUP BY status", (hari_ini,)).fetchall())
         seminggu = time.strftime('%Y-%m-%d', time.localtime(time.time() - 7 * 86400))
         data['per_chat_7hari'] = dict(db.execute(
-            "SELECT chat_id, COUNT(*) FROM email WHERE status = 'terkirim' AND waktu >= ? GROUP BY chat_id", (seminggu,)).fetchall())
+            "SELECT chat_id, COUNT(*) FROM email WHERE status IN ('terkirim', 'klien_web') AND waktu >= ? GROUP BY chat_id", (seminggu,)).fetchall())
         data['terakhir'] = [dict(zip(('status', 'dari', 'subject', 'waktu'), r)) for r in db.execute(
             "SELECT status, dari, subject, waktu FROM email WHERE status != 'awal' ORDER BY waktu DESC LIMIT 15")]
         db.close()

@@ -8,7 +8,16 @@
 
 # ---- 0. IP tepercaya: lewati semua aturan Velocity ----
 SecRule REMOTE_ADDR "@ipMatchFromFile @DIR@/ip-putih.txt" \
-    "id:7700001,phase:1,pass,nolog,t:none,ctl:ruleRemoveByTag=velocity-waf"
+    "id:7700001,phase:1,pass,nolog,t:none,ctl:ruleRemoveByTag=velocity-waf,ctl:ruleRemoveByTag=velocity-reputasi"
+
+# IP yang sudah diblokir firewall (reputasi VelocityGuard 24 jam + csf.deny) tetap sampai ke situs di belakang
+# Cloudflare/proxy: iptables hanya melihat IP edge, IP asli baru dikenal web server (real_ip/useIpInProxyHeader).
+# 17 Nov: 93.123.109.10 (di csf.deny & reputasi) memindai .env hatipena.com (CF) ±1.700 request/hari.
+# ip-reputasi.txt ditulis timer velocityguard-reputasi (tanpa ip-putih/Cloudflare/server sendiri, hanya IPv4), dimuat ulang
+# ≤1×/jam bila berubah. Bukan isi ipset penuh (Sanke ±118rb IP 7 hari) agar muat ulang nginx tetap ringan.
+# Tag BUKAN velocity-waf/eksploit: tidak dihitung BFM & reputasi (IP-nya sudah diblokir; cegah umpan balik).
+SecRule REMOTE_ADDR "@ipMatchFromFile @DIR@/ip-reputasi.txt" \
+    "id:7700002,phase:1,@AKSI403@,log,noauditlog,t:none,tag:'velocity-reputasi',msg:'Velocity WAF - IP diblokir firewall/reputasi (lewat proxy)'"
 
 # ---- 1. Bot & crawler (User-Agent) ----
 SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/bot-jahat.txt" \
@@ -119,6 +128,16 @@ SecRule REQUEST_URI_RAW "@rx \.\.(?:;|%3b)" \
 SecRule REQUEST_FILENAME "@rx /(?:wso\d*|c99|r57|b374k|alfa|indoxploit|shell|cmd)\.php$" \
     "id:7700227,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Probe nama webshell umum (wso/c99/r57/shell/cmd)'"
 
+# Sidik versi plugin/tema & probe CMS lain. 26 Nov 2026: pemindai JellyScan 85.11.167.192 menyapu 1.419 domain sanke
+# (+shiro) membaca readme/changelog plugin (versi bocor 200 di ±1.200 situs) dan probe Drupal/Joomla → ratusan pool PHP
+# dingin hidup serentak, sanke load 1.463. Ukur 24 jam sanke+shiro: ±17 rb request selain pemindai itu, SEMUA pemindai
+# (77.239.124.193, 94.26.106.83, 109.238.86.63, 45.156.128.x); 0 mesin pencari/alat Velocity; 0 situs Drupal/Joomla;
+# probe Drupal/Joomla 0 jawaban 200. WordPress membaca readme plugin dari disk, bukan HTTP.
+SecRule REQUEST_FILENAME "@rx /wp-content/(?:plugins|themes)/[^/]+/(?:readme|changelog|change_log|changes|history|release_log)(?:\.(?:txt|md|html?))?$" \
+    "id:7700228,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Sidik versi plugin/tema (readme/changelog)'"
+SecRule REQUEST_FILENAME "@rx ^/(?:user/login|node/\d+\.json|core/modules/system|language/en-gb/en-gb\.xml)/?$" \
+    "id:7700229,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Probe sidik Drupal/Joomla'"
+
 # PHP dijalankan dari folder unggahan / berkas PHP tersembunyi (ciri webshell)
 SecRule REQUEST_FILENAME "@rx /wp-content/uploads/.*\.(?:php\d?|phtml|phar|pht|shtml)$" \
     "id:7700210,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Menjalankan PHP di wp-content/uploads'"
@@ -158,6 +177,10 @@ SecRule REQUEST_FILENAME "@rx ^/wp-json/(?:wp/v2/(?:posts|pages|users|media|cate
     SecRule REQUEST_HEADERS:User-Agent "!@rx bot|crawl|spider|compatible;" "t:none,t:lowercase,chain"
     SecRule &REQUEST_HEADERS:Authorization "@eq 0" "t:none,chain"
     SecRule &REQUEST_COOKIES_NAMES:/^wordpress_logged_in/ "@eq 0" "t:none"
+# 3 Des 2026: banjir cache-buster ?LOWC=asa&ID=<acak> ber-referer lowc1.site44.com (1 IP Telkomsel, ±3.000 req/30 mnt) →
+# PHP-FPM ptsumurb Sanke OOM 600+ kali. Ukur 24 jam Sanke/Kiya/Farnaz: hanya penyerang itu (0 pengunjung sah).
+SecRule ARGS_GET_NAMES|REQUEST_HEADERS:Referer "@rx ^lowc$|^https?://[^/]*\.site44\.com(?:[:/]|$)" \
+    "id:7700230,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'banjir',msg:'Velocity WAF - banjir cache-buster LOWC/site44'"
 # wp2shell CVE-2026-63030 (KEV): route confusion REST batch/v1 + SQLi → RCE tanpa login. 22 Okt: ±27 rb POST tamu/72 jam di
 # 6 server, situs WP 7.0.0–7.0.1/6.9.0–6.9.4 diretas (khankimi, bayarlis); editor Gutenberg (cookie login) ±20, aplikasi tanpa cookie 0.
 # Variasi: /index.php/wp-json, //, huruf besar, %-encoding ganda, rest_route di query ATAU body, nama rest.route/rest route (PHP → _).
