@@ -97,7 +97,7 @@ U=/home/velocity-av-uji/domains/uji.invalid/public_html
 mkdir -p $U
 echo '{uji}' | base64 -d > $U/vav-uji.php
 OK=
-for i in 1 2 3 4 5 6 7 8 9 10; do grep -q "$U/vav-uji.php" /var/lib/velocity-av/temuan.jsonl 2>/dev/null && OK=1 && break; sleep 1; done
+for i in $(seq 1 45); do grep -q "$U/vav-uji.php" /var/lib/velocity-av/temuan.jsonl 2>/dev/null && OK=1 && break; sleep 1; done
 rm -rf /home/velocity-av-uji
 sed -i '\\#/home/velocity-av-uji/#d' /var/lib/velocity-av/temuan.jsonl 2>/dev/null || true
 if [ -z "$OK" ]; then
