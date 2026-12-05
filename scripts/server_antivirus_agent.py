@@ -138,7 +138,14 @@ RE_W2S = r(r'2DUAN_START|WP2SHELL::|WPBWORM::|Plugin Name:\s*(?:wp2shell|wpbatch
 # Closure yang meng-eval argumennya: $f = function ($x) { EVAL ($x); };
 RE_EVAL_CLOSURE = r(r'function\s*\(\s*\$(\w+)\s*\)\s*\{\s*(?:@\s*)?(?:eval|assert)\s*\(\s*\$\1\s*\)\s*;\s*\}')
 # Tabel fungsi $GLOBALS[O0O0O0] = explode('|H|Z|8', 'ini_set|…|eval|…') (pemuat O00OO di index.php folder ganda)
-RE_GLOBALS_EXPLODE = r(r'\$GLOBALS\s*\[\s*[O0]{4,}\s*\]\s*=\s*explode\s*\(', 0)
+RE_GLOBALS_EXPLODE = r(r'\$GLOBALS\s*\[\s*(?:[O0]{4,}|[A_]*_[A_]*A[A_]{3,}|[Il1_]*_[Il1_]{4,})\s*\]\s*=\s*explode\s*\(', 0)
+# 5 Des (relawananakbangsa-assyifa shiro, lolos semua VD.*): pemuat bacsz/Moyu (loazc.com) ber-header JPEG,
+# URL github raw disimpan hex lalu curl_exec → eval. Sidik obfuscator + URL github raw dalam hex.
+RE_BACSZ = r(r'\bbacsz\s*\[\s*V\d|Moyu\s*<loazc\.com>|loazc\.com')
+RE_HEX_GITHUB_RAW = r(r'7261772e676974687562|67697468756275736572636f6e74656e74')
+# index.php: ob_start() cek UA Googlebot lalu sisipkan HTML base64 sebelum </body> (tautan spam hanya untuk Googlebot)
+RE_OB_START = r(r'\bob_start\s*\(')
+RE_SISIP_BODY = r(r'preg_replace\s*\(\s*[\'"]/<\\?/body>/i?[\'"]|str_i?replace\s*\(\s*[\'"]</body>[\'"]')
 # Nama fungsi dibalik (plugin CoreStack): strrev('elif_dedaolpu_evom')
 RE_STRREV_FUNGSI = r(r'strrev\s*\(\s*[\'"](?:elif_dedaolpu_evom|knilnu|stnetnoc_tup_elif|stnetnoc_teg_elif|ridnacs|cexe_llehs|metsys|lave)[\'"]')
 # Nama fungsi dalam string hex ('7068705f756e616d65' = php_uname) → webshell ngji
@@ -704,6 +711,16 @@ def cloaking(teks, path):
     return None
 
 
+def cloak_ob_start(teks, path):
+    # 5 Des relawana: ob_start(function($html){ if UA Googlebot … preg_replace('/<\/body>/i', base64_decode(...) . '</body>' …) })
+    if len(teks) > 40000 or not RE_OB_START.search(teks) or not RE_UA.search(teks) or not RE_BOT.search(teks):
+        return None
+    m = RE_SISIP_BODY.search(teks)
+    if m and b'base64_decode' in teks.lower():
+        return potong(teks, m)
+    return None
+
+
 def alih_referer(teks, path):
     # Pengunjung dari Google dialihkan ke situs lain (pola judi untuk HP/klik hasil pencarian)
     if len(teks) > 40000 or not RE_REFERER.search(teks) or not RE_MESIN_CARI.search(teks):
@@ -928,6 +945,9 @@ TANDA = [
     ('VD.WP.GSCPalsu', 'Plugin verifikasi Google Search Console (ambil alih GSC?)', 'curiga', 'php', gsc_palsu, (b'google-site-verification',)),
     ('VD.W2S.Penanda', 'Alat/pemuat kampanye wp2shell', 'virus', PHP | {'htaccess'}, cari(RE_W2S), (b'2duan_start', b'wp2shell', b'wpbworm', b'wpbatchworm', b'fm_cache_', b'b26_wp_mu', b'wfc_dp_', b'll_autocreate', b'?api=%s', b'pjcpmfsd8b')),
     ('VD.PHP.EvalClosure', 'Closure yang meng-eval argumennya', 'virus', 'php', cari(RE_EVAL_CLOSURE), (b'eval', b'assert')),
+    ('VD.PHP.Bacsz', 'Pemuat terenkripsi bacsz/Moyu (loazc.com)', 'virus', 'php', cari(RE_BACSZ), (b'bacsz', b'loazc')),
+    ('VD.PHP.HexGithubRaw', 'URL raw.githubusercontent disamarkan hex (pemuat unduh)', 'virus', 'php', cari(RE_HEX_GITHUB_RAW), (b'7261772e676974687562', b'67697468756275736572636f6e74656e74')),
+    ('VD.SEO.CloakObStart', 'ob_start sisipkan tautan base64 sebelum </body> khusus Googlebot', 'virus', 'php', cloak_ob_start, (b'ob_start',)),
     ('VD.PHP.GlobalsExplode', 'Tabel fungsi $GLOBALS[O0..] = explode() (pemuat O00OO)', 'virus', 'php', cari(RE_GLOBALS_EXPLODE), (b'explode',)),
     ('VD.PHP.StrrevFungsi', 'Nama fungsi berbahaya dibalik strrev()', 'virus', 'php', cari(RE_STRREV_FUNGSI), (b'strrev',)),
     ('VD.Webshell.HexNama', 'Nama fungsi webshell dalam string hex', 'virus', 'php', hex_fungsi, (b'66696c65', b'7068705f', b'756e6c696e6b')),
