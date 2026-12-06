@@ -70,6 +70,9 @@ def r(pola, bendera=re.I):
 # tingkat 'virus' = keyakinan tinggi; 'curiga' = perlu dilihat manusia (bisa positif palsu).
 RE_EVAL_DEKODE = r(r'\b(?:eval|assert)\s*\(\s*(?:@\s*)?(?:base64_decode|gzinflate|gzuncompress|gzdecode|str_rot13|strrev|hex2bin|rawurldecode|convert_uudecode)\s*\(')
 RE_EVAL_INPUT = r(r'\b(?:eval|assert|system|passthru|shell_exec|popen|proc_open|create_function)\s*\(\s*(?:@\s*)?(?:stripslashes\s*\(\s*|base64_decode\s*\(\s*|urldecode\s*\(\s*|trim\s*\(\s*)?\$_(?:POST|GET|REQUEST|COOKIE|SERVER\s*\[\s*[\'"]HTTP_)')
+# Kit doorway p_univ (beritaintelijen.news, 6 Des 2026): folder acak berisi conf.php `$bot_group = "obama26x";` + .htaccess
+# yang me-rewrite semua berkas ke p_univ.php. conf.php hanya berisi satu variabel itu → cocokkan seluruh berkas.
+RE_PUNIV = r(r'RewriteRule\s+\(\[\^/\]\*\\\.\.\+\)\s+p_univ\.php|\A\s*<\?php\s*\$bot_group\s*=\s*[\'"][\w-]{1,40}[\'"]\s*;\s*(?:\?>)?\s*\Z')
 RE_MAILER = r(r'leafmailer\.pw|\$leaf\[\s*[\'"]version[\'"]\s*\]|Leaf\s+PHPMailer|Owl\s+PHPMailer|alexusMailer|xLeet\s*PHPMailer', 0)
 RE_SHELL = r(r'FilesMan|b374k|c99shell|r57shell|IndoXploit|AnonymousFox|ALFA_DATA|\bWSOsetcookie\b|FoxAuto|0x1949|Mini\s*Shell\s*\d|BlackDragon|PHP\s+File\s+manager\s+ver\b|<title>\s*Gecko\s*\[', 0)
 RE_EKSEKUSI = r(r'\b(?:system|shell_exec|passthru|proc_open|popen|exec|eval|move_uploaded_file)\s*\(')
@@ -969,6 +972,7 @@ TANDA = [
     ('VD.PHP.PetaEval', 'Payload dipecah $__map[kN] lalu di-eval', 'virus', 'php', peta_eval, (b'$__map',)),
     ('VD.Webshell.StrSplit', 'Nama fungsi berkas dirakit str_split (file manager samaran)', 'virus', 'php', cari(RE_STR_SPLIT), (b'str_split',)),
     ('VD.PHP.ArrayBase64', 'Payload base64 dipecah dalam array + eval', 'virus', 'php', array_b64, (b'eval', b'assert', b'create_function')),
+    ('VD.SEO.KitPUniv', 'Kit doorway p_univ (conf.php $bot_group + .htaccess rewrite ke p_univ.php)', 'virus', PHP | {'htaccess'}, cari(RE_PUNIV), (b'p_univ', b'$bot_group')),
     ('VD.Mailer.Spam', 'Mailer massal mandiri (Leaf/Owl/xLeet PHPMailer) untuk kirim spam', 'virus', 'php', cari(RE_MAILER), (b'mailer',)),
     ('VD.Spam.JauhB64', 'Spam SEO: isi URL tersamar base64 diambil lalu dicetak ke halaman', 'virus', 'php', spam_jauh_b64, (b'ahr0c',)),
     ('VD.Backlink.Rot13', 'Backlink tersembunyi str_rot13', 'virus', 'php', cari(RE_ROT13_URL), (b'str_rot13',)),
