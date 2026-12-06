@@ -97,3 +97,5 @@ kstandbot
 webxtrendbot
 # 4 Des 2026: pemindai SERP (79+46 situs, 1 IP OVH).
 serpminerbot
+# 6 Des 2026: CheckMarkNetwork (pemindai merek, ±334 sanke + ±360 shiro per hari).
+checkmarknetwork

@@ -140,3 +140,12 @@ pexelsbot
 xiaomimimobot
 veskonbot
 lead research pilot
+# Ditambah 6 Des 2026 (izin Ketua 5 Des; ukur sanke+shiro 5 Des, lolos ke PHP): pemanen data/kontak, scraper AI.
+ccrawl/
+spiceharvester
+saleslumen-peopledatalabs
+bokiemetadatabot
+geniusdatabot
+autonomicsai-site-reader
+firecrawl
+datainsights.nl/research
