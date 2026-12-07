@@ -18,9 +18,11 @@ import threading
 import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import hmac
 from ipaddress import ip_address, ip_network
 from urllib.parse import parse_qs, quote, urlsplit
 
+import crm_object_storage
 import pc_backup
 import pc_restore
 import pc_nextcloud
@@ -635,7 +637,40 @@ class Handler(BaseHTTPRequestHandler):
                 self.close_connection = True
         return {'ok': True}
 
+    def layani_crm(self):
+        # CRM new-vdnet (mesin sama): wajib 127.0.0.1 langsung (tanpa lewat nginx) + token X-Crm-Token
+        token = os.environ.get('CRM_FM_TOKEN', '')
+        langsung = self.client_address[0] == '127.0.0.1' and not self.headers.get('X-Real-IP') \
+            and not self.headers.get('X-Forwarded-For')
+        if not token:
+            self.json_response(503, {'ok': False, 'kode': 'belum_dikonfigurasi', 'pesan': 'token CRM belum dipasang'})
+            return
+        if not langsung or not hmac.compare_digest(self.headers.get('X-Crm-Token', '').encode(), token.encode()):
+            self.close_connection = True
+            self.json_response(403, {'ok': False, 'kode': 'forbidden', 'pesan': 'akses ditolak'})
+            return
+        try:
+            panjang = int(self.headers.get('Content-Length', 0))
+            if panjang > 64 * 1024:
+                raise ValueError
+            body = json.loads(self.rfile.read(panjang) or b'{}')
+        except ValueError:
+            self.close_connection = True
+            body = None
+        if not isinstance(body, dict):
+            self.json_response(400, {'ok': False, 'kode': 'masukan_tidak_valid', 'pesan': 'body bukan JSON objek'})
+            return
+        mulai = time.time()
+        status, data = crm_object_storage.tangani(self.path, body)
+        self.json_response(status, data)
+        print(f'crm {self.path} server={str(body.get("server"))[:32]} user={str(body.get("user"))[:32]} '
+              f'hosting={str(body.get("hosting_id"))[:12]} oleh={str(body.get("oleh"))[:60]} '
+              f'-> {status} {data.get("kode") or data.get("status")} {time.time() - mulai:.1f}s', flush=True)
+
     def do_POST(self):
+        if self.path.startswith('/api/crm/'):
+            self.layani_crm()
+            return
         fungsi = AKSI.get(self.path)
         if not fungsi:
             self.json_response(404, {'error': 'tidak_ada'})
