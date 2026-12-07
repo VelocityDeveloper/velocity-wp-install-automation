@@ -550,6 +550,59 @@
         "website-ujian-online-kimia-mgmp-queue"
       ],
       "catatan": "Dibuat installer Laravel 2026-12-02. Update: /root/website-ujian-online-kimia-mgmp/deploy-dev.sh"
+    },
+    {
+      "id": "sitel-umkendari",
+      "nama": "Web Sistem Admnistrasi Akademik Kampus (ujian, jdwl penguji, email dosen, surat)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8430,
+      "folder": "/home/sitel-umkendari",
+      "layanan": [
+        "sitel-umkendari-dev",
+        "sitel-umkendari-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-12-04. Update: /root/sitel-umkendari/deploy-dev.sh",
+      "produksi": "https://sitel-umkendari.com"
+    },
+    {
+      "id": "website-resmi-rw-004-surat-onlin",
+      "nama": "Website Resmi RW 004 (surat online, pengaduan, kas iuran, data warga)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8440,
+      "folder": "/home/website-resmi-rw-004-surat-onlin",
+      "layanan": [
+        "website-resmi-rw-004-surat-onlin-dev",
+        "website-resmi-rw-004-surat-onlin-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-12-05. Update: /root/website-resmi-rw-004-surat-onlin/deploy-dev.sh"
+    },
+    {
+      "id": "sbg-core-website-alur-pekerjaan",
+      "nama": "SBG CORE: website alur pekerjaan project BSS dan EVCS (PO, invoice, BAST)",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8450,
+      "folder": "/home/sbg-core-website-alur-pekerjaan",
+      "layanan": [
+        "sbg-core-website-alur-pekerjaan-dev",
+        "sbg-core-website-alur-pekerjaan-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-12-05. Update: /root/sbg-core-website-alur-pekerjaan/deploy-dev.sh"
+    },
+    {
+      "id": "zen-barber-studio-web-induk-sist",
+      "nama": "Zen Barber Studio: web induk + sistem PWA booking, kasir, keuangan, kemitraan",
+      "jenis": "klien",
+      "stack": "Laravel · Inertia/Vue",
+      "port": 8460,
+      "folder": "/home/zen-barber-studio-web-induk-sist",
+      "layanan": [
+        "zen-barber-studio-web-induk-sist-dev",
+        "zen-barber-studio-web-induk-sist-queue"
+      ],
+      "catatan": "Dibuat installer Laravel 2026-12-06. Update: /root/zen-barber-studio-web-induk-sist/deploy-dev.sh"
     }
   ]
 }
