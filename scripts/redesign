@@ -1110,6 +1110,8 @@ def duplikat(domain, info, tempat, cad, ulang=False):
         f'{WP} config set DB_USER {db} --path={q} --quiet\n'
         f'{WP} config set DB_PASSWORD {shlex.quote(sandi_db)} --path={q} --quiet\n'
         f'{WP} config set DB_HOST localhost --path={q} --quiet\n'
+        # WP-CLI root ≠ pemilik berkas → WP pilih ftpext → Kirki fatal ftp_nlist (pusatjualbeliacbekas.com 6 Des).
+        f'{WP} config set FS_METHOD direct --type=constant --path={q} --quiet\n'
         f'for k in WP_HOME WP_SITEURL; do {WP} config has $k --path={q} 2>/dev/null && '
         f'{WP} config set $k {shlex.quote(url)} --path={q} --quiet; done; true\n'
         # Wordfence (.user.ini auto_prepend_file), cache & jalur absolut lain menunjuk situs asli.
