@@ -40,6 +40,7 @@ LABEL = {
     'lonjakan_mulai': 'Lonjakan trafik (tertahan dedup)',
     'lonjakan_reda': 'Lonjakan trafik singkat (<30 mnt, tanpa 5xx)',
     'akun_bobol': 'Akun email dibobol (tertahan dedup)',
+    'ftp_login': 'Login FTP mencurigakan (tertahan dedup)',
     'lain': 'Lain-lain',
 }
 
@@ -107,6 +108,8 @@ def syarat(jenis, fakta=None, keadaan=None, server=''):
         return f.get('menit', 0) > 30 or bool(f.get('ada_5xx'))
     if jenis == 'akun_bobol':
         return True  # tiap akun dibobol (ditahan/dicatat/dilepas) dikirim, dedup 6 jam per akun
+    if jenis == 'ftp_login':
+        return True  # vg-ftp-login-pantau sudah dedup 24 jam per akun+IP
     if jenis == 'lonjakan_reda':
         return bool(f.get('mulai_terkirim'))
     return False  # positif_palsu, lain → ringkasan

@@ -68,6 +68,8 @@ PENGECUALIAN = [
     '182.0.0.0/12', '114.120.0.0/13',
     # Telkomsel AS23693 CGNAT, klien radar-barito.com 39.194.5.96 timeout (shiro) 4 Des 2026
     '39.194.0.0/16',
+    # Telkomsel AS23693 CGNAT, 47 IP terblokir di shiro 4 Des 2026 (kasus betangmedia.com timeout)
+    '140.213.0.0/16',
     # server milik sendiri di luar daftar server DA: asagi = ns2 + mesin uji WAF (masuk ipset 30 Nov 2026 karena uji bot)
     '129.212.236.221',
 ]
@@ -125,7 +127,10 @@ cat >> $PRE <<'EOF'
 EOF
 chmod 700 $PRE
 cat > @SIMPAN@.baru
-sh -c "$(sed -n '/VELOCITYGUARD-REPUTASI MULAI/,/VELOCITYGUARD-REPUTASI SELESAI/p' $PRE)"
+# PRE (restore -exist dari SIMPAN) hanya bila set/aturan hilang: menjalankannya tiap putaran mengembalikan timeout
+# ke nilai simpanan → entri tak pernah kedaluwarsa (4 Des 2026: 2.501 IP Indonesia 1 hari beku sejak akhir Nov)
+ipset list -n @SET@ >/dev/null 2>&1 && iptables -C INPUT -m set --match-set @SET@ src -j DROP 2>/dev/null \
+  || sh -c "$(sed -n '/VELOCITYGUARD-REPUTASI MULAI/,/VELOCITYGUARD-REPUTASI SELESAI/p' $PRE)"
 ipset restore -exist < @SIMPAN@.baru
 # simpan set penuh, bukan kiriman terakhir: csf restart tidak membuang akumulasi 7 hari
 ipset save @SET@ > @SIMPAN@.penuh && mv -f @SIMPAN@.penuh @SIMPAN@

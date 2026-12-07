@@ -2739,6 +2739,25 @@ server_pantau.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_
 # VelocityGuard: laporan celah harian, kandidat virtual patch, catatan insiden (services/velocityguard.py)
 import velocityguard  # noqa: E402
 velocityguard.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_file(), kirim_telegram_server)
+# Login FTP sukses mencurigakan: /usr/local/sbin/vg-ftp-login-pantau menulis antrean, dikirim lewat gerbang jenis ftp_login
+FTP_LOGIN_ANTREAN = Path('/var/lib/velocity/ftp-login/antrean')
+
+
+def _kirim_antrean_ftp_login():
+    while True:
+        try:
+            for f in sorted(FTP_LOGIN_ANTREAN.glob('*.json')):
+                try:
+                    d = json.loads(f.read_text())
+                    kirim_telegram_server(d['teks'], 'ftp_login', d.get('server', ''), d.get('kunci', ''), d.get('fakta'))
+                finally:
+                    f.unlink(missing_ok=True)
+        except Exception as e:  # noqa: BLE001
+            print(f'antrean ftp_login: {e}', file=sys.stderr)
+        time.sleep(30)
+
+
+threading.Thread(target=_kirim_antrean_ftp_login, daemon=True).start()
 # Reputasi IP VelocityGuard (ipset velocityguard_rep) untuk halaman /server/reputasi, logika di services/server_reputasi.py
 import server_reputasi  # noqa: E402
 server_reputasi.pasang(lambda: _daftar_server(), perintah_server, lambda: ssh_key_file())
