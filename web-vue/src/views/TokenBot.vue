@@ -157,7 +157,7 @@ const porsi = (x) => (data.value?.total.total ? Math.round((x.total / data.value
               </thead>
               <tbody>
                 <tr v-for="x in baris" :key="x.id">
-                  <td><b>{{ x.nama || (tab === 'divisi' ? namaDivisi(x.id) : x.id) }}</b><span v-if="keterangan(x)" class="kecil">{{ keterangan(x) }}</span></td>
+                  <td><b>{{ x.nama || (tab === 'divisi' ? namaDivisi(x.id) : x.id) }}</b><span v-if="tab === 'agent' && x.tugas" class="tugas-bot">{{ x.tugas }}</span><span v-if="keterangan(x)" class="kecil">{{ keterangan(x) }}</span></td>
                   <td v-for="[k] in KOLOM" :key="k" class="kanan" :title="k === 'total' ? angka(x.total) : null">{{ k === 'total' ? pendek(x.total) : angka(x[k]) }}</td>
                   <td class="kanan">{{ porsi(x) }}%</td>
                   <td class="kanan redup">{{ waktu(x.terakhir) }}</td>
@@ -172,6 +172,7 @@ const porsi = (x) => (data.value?.total.total ? Math.round((x.total / data.value
 </template>
 
 <style scoped>
+.tugas-bot { display: block; max-width: 640px; margin-top: 2px; color: var(--teks-2); font-size: 12.5px; white-space: normal; line-height: 1.45; }
 .halaman { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; min-width: 0; }
 .ringkas { display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; }
 .angka { display: grid; gap: 2px; padding: 14px 18px; }

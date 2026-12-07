@@ -7,6 +7,7 @@ import GrafikBatangTumpuk from '../components/GrafikBatangTumpuk.vue'
 import GrafikGaris from '../components/GrafikGaris.vue'
 import { tabUrl } from '../laravel.js'
 import Info from '../components/Info.vue'
+import TokenPerWeb from '../components/TokenPerWeb.vue'
 
 const { data, galat } = pakaiPolling('/brain/token.json', 60000)
 // Batas akun dari Anthropic (sama dengan /usage), timer claude-limit tiap 5 menit → /brain/limit.json
@@ -44,7 +45,7 @@ const tab = tabUrl('tab', 'orang', { boleh: TAB.map((t) => t.kunci) })
 const DAFTAR_AKUN = computed(() => data.value?.akun || [{ kunci: '1', label: 'Claude 1' }, { kunci: '2', label: 'Claude 2' }])
 const akun = tabUrl('akun', '1', { boleh: ['1', '2', 'gemini', 'gpt', 'cc', 'cc-2', 'cc-3', 'deepseek'] })
 // Tab langganan AI lain di sebelah Claude 1/2 (data /brain/kuota-ai.json); koneksi tanpa data kuota (mis. kunci mati) tidak dijadikan tab
-const LABEL_LAIN = { gemini: 'Gemini', gpt: 'GPT', cc: 'Command Code', deepseek: 'DeepSeek' }
+const LABEL_LAIN = { gemini: 'Gemini', gpt: 'GPT', cc: 'Command Code Toro', deepseek: 'DeepSeek' }
 // 2 Des 2026: DeepSeek = API bayar per token (saldo), bukan kuota persen → tab tetap muncul lewat 'saldo'/'harian'
 const TAB_LAIN = computed(() => (kuotaLain.value?.penyedia || []).filter((p) => p.kuota?.length || p.saldo != null || p.harian)
   .map((p) => ({ kunci: p.kunci, label: LABEL_LAIN[p.kunci] || p.nama, email: p.akun, p })))
@@ -788,6 +789,8 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       </ul>
       </div>
     </section>
+
+    <TokenPerWeb :akun="akun" :acuan="dataAcuan" />
 
     <section class="kartu catatan">
       <h2>Cara membaca</h2>

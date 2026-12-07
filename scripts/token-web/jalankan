@@ -1,0 +1,19 @@
+#!/bin/bash
+# Data menu Token per Web (/token): CRM (web + lead) → indeks transkrip → per web/lead → per tugas → /brain/token-web.json
+set -euo pipefail
+C=$(dirname "$(readlink -f "$0")"); export TOKEN_WEB_DATA=${TOKEN_WEB_DATA:-/var/lib/velocity/token-web}; D=$TOKEN_WEB_DATA
+OUT=${1:-/usr/share/nginx/html/brain/token-web.json}
+LV=/home/newvdnet/domains/new.velocitydeveloper.net/laravel
+q() { (cd "$LV" && sudo -u newvdnet php "$C/crm.php" "$1"); }  # hanya SELECT ke DB produksi velocitynet_rock
+q "select w.id_webhost id, lower(w.nama_web) web, t.paket, w.hp, w.wa, w.tgl_mulai, (select min(p.tgl_masuk) from tb_cs_main_project p where p.id_webhost=w.id_webhost and p.jenis like 'Pembuatan%') deal, (select p.biaya from tb_cs_main_project p where p.id_webhost=w.id_webhost and p.jenis like 'Pembuatan%' order by p.tgl_masuk limit 1) harga from tb_webhost w left join tb_paket t on t.id_paket=w.id_paket where w.nama_web is not null and w.nama_web<>''" > "$D/web.json.baru"
+q "select nomor, akun, nama, hasil, proyek_slug, preview_url, chat_pertama, status_at from konsep_chat" > "$D/lead.json.baru"
+for f in web lead; do python3 -c "import json,sys; assert len(json.load(open(sys.argv[1])))>0" "$D/$f.json.baru" && mv "$D/$f.json.baru" "$D/$f.json"; done
+find /root/.claude/projects /home/*/.claude/projects -maxdepth 2 -name '*.jsonl' -newermt 2026-10-28 2>/dev/null > "$D/transkrip.txt" || true  # /home/*/.claude bisa tak ada
+python3 "$C/data_web.py" >/dev/null
+python3 "$C/data_tugas.py" >/dev/null
+python3 "$C/kategori_minggu.py" "$D/skema-v2.json" || echo "kategori_minggu gagal, pakai kelas kata kunci" >&2  # Haiku; cache $D/kategori
+python3 - "$D/skema-v2.json" "$OUT" <<'P'
+import json,sys,time,os
+d=json.load(open(sys.argv[1])); d['dibuat']=int(time.time()); t=sys.argv[2]+'.baru'
+json.dump(d,open(t,'w'),separators=(',',':'),ensure_ascii=False); os.chmod(t,0o644); os.replace(t,sys.argv[2])
+P

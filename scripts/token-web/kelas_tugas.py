@@ -1,0 +1,14 @@
+# Kelas tugas sesi Claude yang belum terlacak ke web/lead (urutan = prioritas, kata kunci huruf kecil).
+KELAS=[
+ ('Produk Velocity CRM / Velocia (lisensi, installer, rilis)', r'velocia|velocity crm|license server|lisensi|kunci lisensi|berkas rilis|updater|demo\.velocitycybermedia|tiket dukungan|status layanan'),
+ ('Pemantauan tim & laporan otomatis', r'pantau tim|laporan pertamamu|pekerjaan tim|leader pengawas|analis - bp|analisa harian|laporan harian|rekap harian|cek chat klien|saran-jawaban|laporan & rekap|rekap-chat'),
+ ('VelocityGuard & keamanan', r'vguard|velocityguard|velocity guard|\bwaf\b|modsec|malware|karantina|\bbfm\b|brute|\bcsf\b|blokir ip|terblokir|whitelist|reputasi|judol|spam|phishing|keamanan|security|captcha|cpguard|ipset|cloudflare'),
+ ('Velocity Data Center / Cloud', r'velocitydatacenter|velocity data center|velocity-cloud|velocity cloud|\bvdc\b|cloud server|cloud \d|paket custom cloud|deepseek|top-?up|saldo token|jualan vps|\bpod\b|vdpods'),
+ ('Server & infrastruktur (instal, RAM, optimasi)', r'incus|instalasi server|install server|\bram\b|swap|optimasi|nginx|mariadb|mysql|php-?fpm|opcache|\bcpu\b|sanke|shiro|matsuba|hagane|directadmin|server|backup|cadangan|rsync|tailscale|wireguard|\bdns\b|\bssl\b|pc lokal|pc-backup|mini ?pc|disk|antrean pesan|exim|hang|restart|resource|batas unggah'),
+ ('Marketing, SEO & iklan', r'velocitycybermedia|seo|iklan|google ads|meta ads|artikel|konten blog|threads|instagram|tiktok|marketing|promosi|ubersuggest|kata kunci|keyword|velocity-developer\.net|velocitydeveloper\.ai\.id|brosur|broadcast'),
+ ('Analisis chat CS & lead (tanpa nomor/domain)', r'\bwa1\b|\bwa2\b|\bwa3\b|analisis grup|analisa grup|analisis chat|analisis ulang|chat cs|lead|calon klien|rangkuman|draft web|draf web|preview demo|buatkan demo|update demo|konsep_web|konsep web|\.docx'),
+ ('Pekerjaan web klien / project (tak terhubung)', r'project-\d+|revisi|wordpress|\bwp\b|elementor|beaver|velocity addons|woocommerce|halaman|footer|logo|favicon|laravel|aplikasi android|\bapk\b|flutter|ai monitoring|redesain'),
+ ('CRM new-vdnet & alur kerja tim', r'\bcrm\b|new\.velocitydeveloper|vdnet|jurnal|alur pekerjaan|\bpm\b|project manager|invoice|tagihan|whmcs|karyawan|absensi|u-22'),
+ ('Dash, bot & agen internal', r'dash\.velocity|dashboard|bot\.velocity|velocity-bot|chat\.velocity|chat-velocity|agent\.velocity|\bagen\b|skill|\bmcp\b|telegram|penggunaan token|token|antigravity|\bagy\b|hook|n8n|whisper|perekam|robot|log setiap panggilan|tenant|grup'),
+]
+GRUP={'optimasi server':'Server & infrastruktur (instal, RAM, optimasi)','velocia':'Produk Velocity CRM / Velocia (lisensi, installer, rilis)','new-vdnet':'CRM new-vdnet & alur kerja tim','konsep':'Analisis chat CS & lead (tanpa nomor/domain)','vguard':'VelocityGuard & keamanan','velocityguard':'VelocityGuard & keamanan','seo':'Marketing, SEO & iklan','marketing':'Marketing, SEO & iklan','vdc':'Velocity Data Center / Cloud'}

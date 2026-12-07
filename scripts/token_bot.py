@@ -98,6 +98,21 @@ def _tambah(j, e):
     j['total'] += sum(e['tok'])
 
 
+def ringkas_tugas(peran, nama='', batas=160):
+    """Kalimat pertama tugas bot (field peran bots.json) tanpa sapaan "Kamu <nama>," untuk keterangan singkat di dash."""
+    t = ' '.join(str(peran or '').split())
+    if t.lower().startswith('kamu '):
+        t = t[5:]
+        sisa = t[len(nama):].lstrip() if nama and t.lower().startswith(nama.lower()) else ''
+        if sisa[:1] in (',', ':', '—'):  # "Kamu Dina, desainer…" → "Desainer…"; "Kamu PM (project manager) …" dibiarkan
+            t = sisa[1:].lstrip()
+    t = re.split(r'\s+\d+[.)]\s', t)[0]  # daftar bernomor "paket : 1. …" → sebelum daftar
+    m = re.search(r'(?<!\b[A-Z][a-z])(?<!\b[A-Z])[.!?](?=\s+[A-Z(0-9])', t)  # titik akhir kalimat, bukan "Mr." / "PT."
+    t = (t[:m.end()] if m else t).rstrip(' :')
+    t = t if len(t) <= batas else t[:batas].rsplit(' ', 1)[0] + '…'
+    return t[:1].upper() + t[1:]
+
+
 def rekap(rentang='minggu', kini=None, divisi='', akun='', grup=''):
     """Filter divisi/akun/grup menyaring semua angka (total, seri, tab); opsi filter dihitung dari data rentang tanpa filter."""
     rentang = rentang if rentang in RENTANG else 'minggu'
@@ -167,7 +182,7 @@ def rekap(rentang='minggu', kini=None, divisi='', akun='', grup=''):
                          'agent': sum(len(v) for a, v in agent_akun.items() if divisi_dari(a) == dv), **j} for dv, j in per_divisi.items()]),
         'agent': urut([{'id': bid, 'nama': (bots.get(bid) or {}).get('nama') or f'(terhapus) {bid}',
                         'pemilik': (bots.get(bid) or {}).get('pemilik') or '-', 'harness': (bots.get(bid) or {}).get('harness') or 'claude',
-                        'model': (bots.get(bid) or {}).get('model') or '', **j} for bid, j in per_agent.items()]),
+                        'model': (bots.get(bid) or {}).get('model') or '', 'tugas': ringkas_tugas((bots.get(bid) or {}).get('peran'), (bots.get(bid) or {}).get('nama') or ''), **j} for bid, j in per_agent.items()]),
         'grup': urut([{'id': g, 'nama': (grup_j.get(g) or {}).get('nama') or '(grup terhapus)', 'pemilik': (grup_j.get(g) or {}).get('pemilik') or '-',
                        'anggota': len((grup_j.get(g) or {}).get('anggota') or []), **j} for g, j in per_grup.items()]),
         'harness': urut([{'id': h, **j} for h, j in per_harness.items()]),

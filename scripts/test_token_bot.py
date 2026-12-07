@@ -64,4 +64,11 @@ with tempfile.TemporaryDirectory() as d:
     f1.write_text(json.dumps({'t': ms(2026, 12, 1, 10), 'pc': 'p1', 'jenis': 'selesai', 'token': tok(4)}) + '\n')
     assert T.rekap('hari', kini)['total']['total'] == 59, T.rekap('hari', kini)['total']
 
+# keterangan tugas agent dari field peran bots.json
+assert T.ringkas_tugas('Kamu Dina, desainer UI/UX. Balas ringkas.', 'Dina') == 'Desainer UI/UX.'
+assert T.ringkas_tugas('Kamu Mr. Tugi, arsitek server. X.', 'Mr. Tugi') == 'Arsitek server.'
+assert T.ringkas_tugas('Kamu PM (project manager) di grup PM. X.', 'PM') == 'PM (project manager) di grup PM.'
+assert T.ringkas_tugas('Kamu menyusun biaya dari paket :\n1. A', 'Ads Biaya') == 'Menyusun biaya dari paket'
+assert T.ringkas_tugas(None) == '' and T.ringkas_tugas('x ' * 200).endswith('…')
+
 print('ok test_token_bot')
