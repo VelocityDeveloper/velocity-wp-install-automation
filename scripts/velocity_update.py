@@ -1647,18 +1647,25 @@ def _detik_jam_kerja(a, b):
 assert _detik_jam_kerja(datetime(2026, 1, 1, 21), datetime(2026, 1, 2, 8)) == 7200  # 21-22 + 07-08
 
 
-def lama_dari_pesan(ms, harga_tawar, tgl_penawaran):
+def lama_dari_pesan(ms, harga_tawar, tgl_penawaran, sampai=None):
     """Inti _lama_konsep untuk SATU chat. ms = [(datetime lokal, dari_kami, teks)] urut waktu; tgl_penawaran 'YYYY-MM-DD'.
-    Dipakai juga setoran Konsep CRM (/opt/konsep-chat) dengan pesan dari cache lokalnya. None = pesan harga tak ditemukan."""
-    h, tgl = harga_tawar, date.fromisoformat(tgl_penawaran)
-    jt = f'{h / 1e6:g}'
-    pola = {f'{h:,}'.replace(',', '.'), f'{h:,}', str(h), f'{h // 1000}rb', f'{h // 1000} rb', f'{h // 1000}k'} | \
-           {f'{a}{b}' for a in (jt, jt.replace('.', ',')) for b in (' j', 'j')}
-    harga = next((w for w, kami, t in ms if kami and w.date() >= tgl - timedelta(days=1) and any(p in t.lower() for p in pola)), None) \
-        or next((w for w, kami, t in ms if kami and w.date() == tgl and re.search(r'rp|harga|biaya|juta|jt', t, re.I)), None)
+    Dipakai juga setoran Konsep CRM (/opt/konsep-chat) dengan pesan dari cache lokalnya. None = pesan harga tak ditemukan.
+    sampai (datetime, 4 Des 2026): chat BELUM diberi harga → hitung dari awal diskusi sampai `sampai` (kini), termasuk
+    tunggu yang masih berjalan; harga_tawar/tgl_penawaran diabaikan. contoh[1] None = belum dibalas/dikabari."""
+    if sampai is None:
+        h, tgl = harga_tawar, date.fromisoformat(tgl_penawaran)
+        jt = f'{h / 1e6:g}'
+        pola = {f'{h:,}'.replace(',', '.'), f'{h:,}', str(h), f'{h // 1000}rb', f'{h // 1000} rb', f'{h // 1000}k'} | \
+               {f'{a}{b}' for a in (jt, jt.replace('.', ',')) for b in (' j', 'j')}
+        harga = next((w for w, kami, t in ms if kami and w.date() >= tgl - timedelta(days=1) and any(p in t.lower() for p in pola)), None) \
+            or next((w for w, kami, t in ms if kami and w.date() == tgl and re.search(r'rp|harga|biaya|juta|jt', t, re.I)), None)
+    else:
+        harga = sampai
     if not harga:
         return None
     ss = [m for m in ms if m[0] <= harga]
+    if not ss:
+        return None
     i = len(ss) - 1
     while i > 0 and not ((ss[i][0] - ss[i - 1][0]).days >= 7 and not ss[i][1]):
         i -= 1
@@ -1681,6 +1688,13 @@ def lama_dari_pesan(ms, harga_tawar, tgl_penawaran):
         elif not nunggu and not TUTUP_KLIEN_RE.search(t.strip()):
             nunggu, sejak = True, (w, 'klien', t)
         t0 = w
+    if sampai is not None and sampai > t0:   # ekor: dari pesan terakhir sampai kini
+        if nunggu:
+            tim += _detik_jam_kerja(t0, sampai)
+            if _detik_jam_kerja(sejak[0], sampai) > terlama:
+                terlama, contoh = _detik_jam_kerja(sejak[0], sampai), (sejak[0], None, sejak[1], sejak[2])
+        else:
+            klien += (sampai - t0).total_seconds()
     return {'awal': ss[0][0], 'harga': harga, 'total': (harga - ss[0][0]).total_seconds() / 3600,
             'tim': tim / 3600, 'klien': klien / 3600, 'terlama': terlama / 3600, 'contoh': contoh}
 
