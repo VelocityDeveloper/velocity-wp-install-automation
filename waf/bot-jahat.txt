@@ -56,3 +56,5 @@ sitebot
 exploit-rce
 # 27 Nov 2026: "HuaweiCrawler" palsu di ujung UA Chrome acak (versi 72–103, platform campur iPhone/X11) — pemindai.
 huaweicrawler
+# 7 Des 2026: EkhornSecurity — pemindai keamanan pihak ketiga (±250 req 200/hari sanke).
+ekhornsecurity

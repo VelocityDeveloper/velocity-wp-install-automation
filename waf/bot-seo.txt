@@ -99,3 +99,6 @@ webxtrendbot
 serpminerbot
 # 6 Des 2026: CheckMarkNetwork (pemindai merek, ±334 sanke + ±360 shiro per hari).
 checkmarknetwork
+# 7 Des 2026: DomainIntelBot (URL palsu example.com) + BacklinkIndexBot (1 IP, 117 situs).
+domainintelbot
+backlinkindexbot

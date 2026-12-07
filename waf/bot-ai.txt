@@ -149,3 +149,9 @@ geniusdatabot
 autonomicsai-site-reader
 firecrawl
 datainsights.nl/research
+# Ditambah 7 Des 2026 (izin Ketua 6 Des; ukur ulang 200 sanke+shiro 7 Des, tanpa UA sah ikut kena): scraper AI/data.
+facecrawlorchestrator
+scrape_central
+zhantanbot
+emporiaresearchbot
+readylist-scrapper
