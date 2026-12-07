@@ -1177,11 +1177,15 @@ def akses_admin(kunci, nilai, umur_maks=60):
 TANDA_DB_IOC = [('VD.DB.LocaleCache', 'Database: payload wp-locale-perf (opsi/cron reseed)', 'virus'),
                 ('VD.DB.TriggerAdmin', 'Database: trigger MySQL pembuat admin', 'virus'),
                 ('VD.DB.WLHOpsi', 'Database: konfigurasi botnet WLH (opsi wlh_* / wp_<hex24> tersamar)', 'virus')]
-JENIS_IOC = {'opsi': 0, 'trigger': 1, 'wlh': 2}
+JENIS_IOC = {'opsi': 0, 'trigger': 1, 'wlh': 2, 'stash': 0}
 # Pecahan payload wp-locale-perf (_<hex20>, ±15 KB base64, 3 isi berulang) yang tertinggal sesudah opsi utama dihapus.
 # Tanpa tanda %: dipakai juga di dalam string berformat sql_ioc.
 LC_SISA = ("option_name REGEXP '^_[0-9a-f]{20}$' AND LENGTH(option_value) BETWEEN 4000 AND 65000 "
            "AND option_value REGEXP '^[A-Za-z0-9+/=]+$'")
+# Stash di post draft "Cache compatibility notes": postmeta _<hex16> berisi loader "Anti-DB-wipe MU loader" + payload
+# (snplawfirms/jembatan-timbang shiro 7 Des, terlewat Bersihkan WP). Dipakai dengan .format(p=prefix).
+LC_STASH_POST = ("SELECT DISTINCT post_id FROM `{p}postmeta` WHERE meta_key REGEXP '^_[0-9a-f]{{16}}$' "
+                 "AND meta_value LIKE '%wp\\_locale\\_cache%'")
 
 # Kasino massal per penulis (Fahmi K 30 Okt: yayasan3 10.278, mitrame1 505, ponpesro 365 pos kasino multibahasa oleh admin
 # ID1 lewat app password PBN; tanggal pos dimundurkan → pakai juga post_modified). 1 temuan per penulis, bukan per pos.
@@ -1218,9 +1222,14 @@ def sql_ioc(p):
             # Sisa sesudah opsi utama dihapus (platmerah.net 14 Nov): entri plugin hantu + pecahan payload _<hex20>
             "OR (option_name = 'active_plugins' AND (option_value LIKE '%%wp-locale-perf/%%' "
             "OR option_value LIKE '%%widget-compat-helper/%%' OR option_value LIKE '%%wp-cachepress%%')) "
+            # Loader PHP "Anti-DB-wipe MU loader" di opsi _<hex20> (bukan base64, ±10 KB; shiro 7 Des)
+            "OR (option_name REGEXP '^_[0-9a-f]{20}$' AND option_value LIKE '%%wp\\_locale\\_cache\\_tok%%') "
             "UNION ALL SELECT 'opsi', 'pecahan_hex20', LEFT(CONCAT(COUNT(*), ' pecahan: ', "
             "GROUP_CONCAT(option_name ORDER BY option_name SEPARATOR ' ')), 200) FROM `%soptions` WHERE " + LC_SISA +
             " HAVING COUNT(*) >= 3 "
+            # Stash loader di postmeta _<hex16> (post draft "Cache compatibility notes"), 1 baris per post
+            "UNION ALL SELECT 'stash', CONCAT('post:', post_id), LEFT(MAX(meta_value), 200) FROM `%spostmeta` "
+            "WHERE meta_key REGEXP '^_[0-9a-f]{16}$' AND meta_value LIKE '%%wp\\_locale\\_cache%%' GROUP BY post_id "
             "UNION ALL SELECT 'trigger', TRIGGER_NAME, LEFT(ACTION_STATEMENT, 200) FROM information_schema.TRIGGERS "
             "WHERE TRIGGER_SCHEMA = DATABASE() AND ACTION_STATEMENT LIKE '%%INSERT%%' "
             "AND (ACTION_STATEMENT LIKE '%%users`%%' OR ACTION_STATEMENT LIKE '%%capabilities%%') "
@@ -1229,7 +1238,7 @@ def sql_ioc(p):
             "FROM `%soptions` WHERE option_name LIKE 'wlh\\_%%' OR option_name REGEXP '^wp_[0-9a-f]{24}$' HAVING COUNT(*) >= 2 "
             # cron WLH yang tertinggal tanpa opsi (ponpes 2 Nov: wlh_health_event / jadwal wlh_15min)
             "UNION ALL SELECT 'wlh', 'cron', 'cron wlh_health_event' FROM `%soptions` WHERE option_name = 'cron' "
-            "AND option_value LIKE '%%wlh\\_health\\_event%%'") % (p, p, p, p))
+            "AND option_value LIKE '%%wlh\\_health\\_event%%'") % (p, p, p, p, p))
 
 
 def sql_jejak_w2s(p):
@@ -1394,7 +1403,8 @@ def scan_db(user, wpconfig, hari, aman, hit):
                 continue
             jenis, nama_ioc, isi = b[0].decode(), b[1].decode('utf-8', 'replace'), b[2]
             tid, nama, tingkat = TANDA_DB_IOC[JENIS_IOC.get(jenis, 0)]
-            lokasi = '%s#db:%s:%s' % (akar, 'trigger' if jenis == 'trigger' else p + 'options', nama_ioc)
+            tabel_ioc = 'TRIGGERS' if jenis == 'trigger' else p + ('postmeta' if jenis == 'stash' else 'options')
+            lokasi = '%s#db:%s:%s' % (akar, 'trigger' if jenis == 'trigger' else tabel_ioc, nama_ioc)
             sha = hashlib.sha256(isi).hexdigest()
             if aman.get(lokasi) == sha:
                 hit['aman'] += 1
@@ -1402,7 +1412,7 @@ def scan_db(user, wpconfig, hari, aman, hit):
             temuan.append({'path': lokasi, 'user': user, 'ukuran': len(isi), 'mtime': 0, 'ctime': 0, 'sha256': sha, 'izin': '-',
                            'tingkat': tingkat, 'tanda': [{'id': tid, 'nama': nama, 'tingkat': tingkat,
                                                           'bukti': ('%s %s: %s' % (jenis, nama_ioc, isi.decode('utf-8', 'replace')))[:160]}],
-                           'db': {'nama': k['DB_NAME'], 'tabel': 'TRIGGERS' if jenis == 'trigger' else p + 'options', 'id': nama_ioc,
+                           'db': {'nama': k['DB_NAME'], 'tabel': tabel_ioc, 'id': nama_ioc,
                                   'jenis': jenis, 'judul': nama_ioc}})
         try:
             massal = mysql_baris(k, sql_massal(p))
@@ -1693,6 +1703,9 @@ def scan(p):
             break
         if periksa_db_aktif and not terpotong and wpconfig:
             temuan.extend(scan_db(user, wpconfig, hari, aman, hit))
+            # laporan terakhir dikirim sebelum DB diperiksa → job selesai menampilkan db=0/temuan lama (7 Des)
+            if ia == len(daftar) - 1:
+                kemajuan({'akun': user, 'ke': ia + 1, 'dari': len(daftar), 'temuan': len(temuan), **hit})
         if periksa_web_aktif and not terpotong:
             if not periksa_berkas:
                 web_antre.extend(domain_web(user))
@@ -2008,7 +2021,9 @@ LC_OPSI = ("option_name REGEXP '^_?wp_user_scopes_crc32(_b|_c)?$|^_?wp_locale_ca
            "|^wp_plugin_helper_seed_targets$|^wp_plugin_helper_slots$' "
            "OR (option_name LIKE '%\\_seed\\_targets' AND option_value LIKE '%\"seeders\"%') "
            # wp-cachepress-new-v13/14/15 (Kiya 17 Nov): slot spam judi + bot_only; nama khas, tak dipakai plugin sah
-           "OR option_name LIKE 'wp\\_cachepress\\_%'")
+           "OR option_name LIKE 'wp\\_cachepress\\_%' "
+           # Loader PHP "Anti-DB-wipe MU loader" di opsi _<hex20> (shiro 7 Des): bukti kampanye seperti opsi utama
+           "OR (option_name REGEXP '^_[0-9a-f]{20}$' AND option_value LIKE '%wp\\_locale\\_cache\\_tok%')")
 # Pecahan payload bernama acak: hanya dihapus bila opsi utama kampanye ada, agar opsi sah berpola sama tidak ikut
 LC_ACAK = "option_name REGEXP '^_[0-9a-f]{20}$'"
 RE_LC_UTAMA = re.compile(rb'^_?(wp_user_scopes_crc32|wp_locale_cache_bootstrap)')
@@ -2049,7 +2064,8 @@ def bersihkan_lc(k, pr, akar, h, oleh, lap):
     sql = "SELECT option_name, LEFT(option_value, 200) FROM `%soptions` WHERE " % pr
     baris = mysql_baris(k, sql + LC_OPSI)
     syarat = LC_OPSI
-    if any(RE_LC_UTAMA.match(b[0]) for b in baris):
+    # Opsi utama atau loader _<hex20> ada → semua _<hex20> = pecahan kampanye (termasuk base64 144 B yang tak kena LC_SISA)
+    if any(RE_LC_UTAMA.match(b[0]) or RE_LC_ACAK.match(b[0]) for b in baris):
         syarat = '%s OR %s' % (LC_OPSI, LC_ACAK)
         baris = mysql_baris(k, sql + syarat)
     else:
@@ -2068,6 +2084,14 @@ def bersihkan_lc(k, pr, akar, h, oleh, lap):
     h['hapus'] = sorted(sha)
     h['sha'] = sha
     h['tabel'] = pr + 'options'
+    # Stash post draft (postmeta _<hex16> berisi loader); baris dicadangkan bersihkan_wp ke stash-*.sql
+    ids = [b[0].decode() for b in mysql_baris(k, LC_STASH_POST.format(p=pr)) if b and b[0].isdigit()]
+    if ids:
+        mysql_baris(k, "START TRANSACTION; DELETE FROM `{p}postmeta` WHERE post_id IN ({d}) AND meta_key REGEXP '^_[0-9a-f]{{16}}$'; "
+                       "DELETE FROM `{p}posts` WHERE ID IN ({d}) AND post_status = 'draft' AND post_title = 'Cache compatibility notes'; "
+                       "DELETE m FROM `{p}postmeta` m LEFT JOIN `{p}posts` x ON x.ID = m.post_id WHERE m.post_id IN ({d}) AND x.ID IS NULL; "
+                       "COMMIT".format(p=pr, d=','.join(ids)))
+        h['hapus'] += ['stash post:%s' % i for i in ids]
     if lc_ubah_opsi(k, pr, 'cron', 'cron', "option_value LIKE '%wp_locale_cache_reconcile%'"):
         h['hapus'].append('cron')
     h['plugin'] = lc_ubah_opsi(k, pr, 'active_plugins', 'plugin',
@@ -2166,6 +2190,11 @@ def bersihkan_wp(p):
         # Baris saja (tanpa DROP/CREATE): memulihkan berkas ini tidak bisa menimpa tabel options
         gagal = dump('options.sql', '--no-create-info', '--where=%s OR %s OR option_name IN (\'active_plugins\',\'cron\',\'%suser_roles\')' % (LC_OPSI, LC_ACAK, pr),
                      k['DB_NAME'], pr + 'options')
+    if not gagal and p.get('ioc'):
+        stash = ','.join(b[0].decode() for b in mysql_baris(k, LC_STASH_POST.format(p=pr)) if b and b[0].isdigit())
+        if stash:
+            gagal = (dump('stash-postmeta.sql', '--no-create-info', '--where=post_id IN (%s)' % stash, k['DB_NAME'], pr + 'postmeta')
+                     or dump('stash-posts.sql', '--no-create-info', '--where=ID IN (%s)' % stash, k['DB_NAME'], pr + 'posts'))
     if gagal:
         return gagal
 

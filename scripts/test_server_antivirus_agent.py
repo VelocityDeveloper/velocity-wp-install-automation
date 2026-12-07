@@ -117,6 +117,10 @@ TV = [{'id': 'VD.PHP.EvalInput', 'tingkat': 'virus'}, {'id': 'VD.PHP.DiUploads',
 assert ag.saring_putih('/home/u/domains/d/public_html/wp-content/uploads/a.php', PT, TV) == TV[:1]
 assert ag.saring_putih('/home/u/domains/d/public_html/wp-content/a.php', PT, TV) == TV
 assert "_seed\\_targets" in ag.sql_ioc('wp_')
+# Stash locale-cache shiro 7 Des: loader PHP di opsi _<hex20> + post draft dengan postmeta _<hex16>
+assert "wp\\_locale\\_cache\\_tok" in ag.sql_ioc('wp_') and "FROM `wp_postmeta`" in ag.sql_ioc('wp_') and ag.JENIS_IOC['stash'] == 0
+assert "wp\\_locale\\_cache\\_tok" in ag.LC_OPSI and "{16}$" in ag.LC_STASH_POST.format(p='wp_') and "`wp_postmeta`" in ag.LC_STASH_POST.format(p='wp_')
+assert ag.RE_LC_ACAK.match(b'_6b8fb217c845a2d17fee') and not ag.RE_LC_ACAK.match(b'_transient_x')
 
 # ponpeshpaicmerapi 28 Okt: kasino asing digeser keluar layar = tersembunyi (virus); di menu display:none tidak
 SEMBUNYI = b'<div style="position: absolute; left: -9966px;"><p><a href="https://x.pl/">Lemon casino</a> Poland</p></div>'

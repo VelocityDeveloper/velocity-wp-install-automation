@@ -256,8 +256,10 @@ def inventaris(p):
     for user in akun_da():
         if p.get('user') and user != p['user']:  # scan ulang satu akun sesudah perbaikan
             continue
+        # Akun DA tersuspend tidak masuk daftar & hitungan /server/cms (perintah 7 Des 2026); unsuspend → masuk lagi saat scan berikutnya
+        if disuspend(user):
+            continue
         dom = os.path.join(HOME, user, 'domains')
-        susp = disuspend(user)
         try:
             domains = sorted(os.listdir(dom))
         except OSError:
@@ -279,8 +281,6 @@ def inventaris(p):
                 if item and nama != d:
                     item['induk'] = d
                 if item:
-                    if susp:
-                        item['suspend'] = True
                     situs.append(item)
     status_aktif(situs)
     return {'ok': True, 'situs': situs, 'terpotong': terpotong, 'cpguard': None if p.get('user') else cpguard(),
