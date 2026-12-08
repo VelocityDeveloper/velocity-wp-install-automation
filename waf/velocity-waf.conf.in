@@ -70,6 +70,21 @@ SecRule REQUEST_HEADERS:User-Agent "@contains perplexitybot" \
 @OAI@SecRule RESOURCE:VW_OAI "@gt @OAI_MAKS@" \
 @OAI@    "id:7700118,phase:1,t:none,@AKSI429@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Rate limit OAI-SearchBot per situs',chain"
 @OAI@    SecRule REQUEST_HEADERS:User-Agent "@contains oai-searchbot" "t:none,t:lowercase"
+# LinkupBot (mesin cari AI linkup.so, 8 Des): ±3.500 request/hari dari 1 IP GCP, 99% ke satu situs → dibatasi, bukan
+# diblok: maks 6 request per situs per menit (jendela tetap seperti OAI-SearchBot), sisanya 429. Izin Ketua 7 Des.
+@AI@SecRule REQUEST_HEADERS:User-Agent "@contains linkupbot" \
+@AI@    "id:7700250,phase:1,pass,nolog,t:none,t:lowercase,initcol:resource=vw_lkp_%{SERVER_NAME}_%{TIME_MIN},setvar:resource.vw_lkp=+1,expirevar:resource.vw_lkp=120"
+@AI@SecRule RESOURCE:VW_LKP "@gt 6" \
+@AI@    "id:7700251,phase:1,t:none,@AKSI429@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Rate limit LinkupBot per situs',chain"
+@AI@    SecRule REQUEST_HEADERS:User-Agent "@contains linkupbot" "t:none,t:lowercase"
+# sumberseragam.com (8 Des): registrasi WP dimatikan (users_can_register=0) tapi ±1.500 POST ?action=register/hari
+# (bot pendaftar, tiap request menjalankan PHP) → ditolak di WAF. Hanya situs ini; login & lostpassword tidak kena.
+# Tanpa tag eksploit agar tidak dihitung BFM. Izin Ketua 7 Des.
+SecRule SERVER_NAME "@rx ^(www\.)?sumberseragam\.com$" \
+    "id:7700252,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Registrasi WP dimatikan (sumberseragam)',chain"
+    SecRule REQUEST_METHOD "@streq POST" "t:none,chain"
+        SecRule REQUEST_FILENAME "@endsWith /wp-login.php" "t:none,t:lowercase,chain"
+            SecRule ARGS_GET:action "@streq register" "t:none,t:lowercase"
 SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/klien-skrip.txt" \
     "id:7700105,phase:1,t:none,t:lowercase,pass,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Klien HTTP skrip (dicatat)'"
 
@@ -181,6 +196,10 @@ SecRule REQUEST_FILENAME "@rx ^/wp-json/(?:wp/v2/(?:posts|pages|users|media|cate
 # PHP-FPM ptsumurb Sanke OOM 600+ kali. Ukur 24 jam Sanke/Kiya/Farnaz: hanya penyerang itu (0 pengunjung sah).
 SecRule ARGS_GET_NAMES|REQUEST_HEADERS:Referer "@rx ^lowc$|^https?://[^/]*\.site44\.com(?:[:/]|$)" \
     "id:7700230,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'banjir',msg:'Velocity WAF - banjir cache-buster LOWC/site44'"
+# 1 Des 2026 (shiro, digabung ke templat 7 Des): banjir botnet query acak pemecah cache (_t=<13 digit>, v=&ts=&id=&t=,
+# atau =x&=y&=z[&cb=n]) -> 403 sebelum ke backend. Dulu edit manual shiro ber-id 7700230 (bentrok dgn LOWC sanke).
+SecRule QUERY_STRING "@rx ^(?:_t=\d{13}|v=[A-Za-z0-9]+&ts=\d{10,13}&id=[A-Za-z0-9]+&t=\d{10,13}|=[^&]*&=[^&]*&=[^&]*(?:&cb=\d+)?)$" \
+    "id:7700231,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'banjir',msg:'Velocity WAF - Banjir query acak pemecah cache'"
 # wp2shell CVE-2026-63030 (KEV): route confusion REST batch/v1 + SQLi → RCE tanpa login. 22 Okt: ±27 rb POST tamu/72 jam di
 # 6 server, situs WP 7.0.0–7.0.1/6.9.0–6.9.4 diretas (khankimi, bayarlis); editor Gutenberg (cookie login) ±20, aplikasi tanpa cookie 0.
 # Variasi: /index.php/wp-json, //, huruf besar, %-encoding ganda, rest_route di query ATAU body, nama rest.route/rest route (PHP → _).

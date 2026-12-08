@@ -155,3 +155,7 @@ scrape_central
 zhantanbot
 emporiaresearchbot
 readylist-scrapper
+# 8 Des 2026 (izin Ketua 7 Des; ukur sanke+shiro 8 Des, lolos 200): pemanen data/kontak, agen otomatis.
+google-maps-scraper-kit
+exhibitor-research-bot
+actionenginebot

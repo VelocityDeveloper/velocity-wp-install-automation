@@ -102,3 +102,5 @@ checkmarknetwork
 # 7 Des 2026: DomainIntelBot (URL palsu example.com) + BacklinkIndexBot (1 IP, 117 situs).
 domainintelbot
 backlinkindexbot
+# 8 Des 2026: DomainIndexPOC (riset domain, ±82/hari shiro).
+domainindexpoc
