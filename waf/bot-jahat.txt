@@ -58,3 +58,5 @@ exploit-rce
 huaweicrawler
 # 7 Des 2026: EkhornSecurity — pemindai keamanan pihak ketiga (±250 req 200/hari sanke).
 ekhornsecurity
+# 9 Des 2026: ips-agent — pemindai (±380 req/hari, 49 situs sanke+shiro).
+ips-agent

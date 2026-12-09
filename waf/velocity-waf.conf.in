@@ -85,6 +85,12 @@ SecRule SERVER_NAME "@rx ^(www\.)?sumberseragam\.com$" \
     SecRule REQUEST_METHOD "@streq POST" "t:none,chain"
         SecRule REQUEST_FILENAME "@endsWith /wp-login.php" "t:none,t:lowercase,chain"
             SecRule ARGS_GET:action "@streq register" "t:none,t:lowercase"
+# 9 Des 2026: kampanye brute force terdistribusi "wp-login.php?cb=<stempel ms 13 digit>" + UA acak tiap request
+# (sanke+shiro 24 jam: ±490 req, 18 IP proxy residensial, 3 situs; WP asli tak pernah memakai ?cb= di wp-login).
+# Tanpa tag eksploit (tidak dihitung BFM: IP rumahan). Batal: hapus blok ini + pasang ulang.
+SecRule REQUEST_FILENAME "@endsWith /wp-login.php" \
+    "id:7700253,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Brute force wp-login ?cb= (kampanye 9 Des)',chain"
+    SecRule ARGS_GET:cb "@rx ^[0-9]{10,13}$" "t:none"
 SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/klien-skrip.txt" \
     "id:7700105,phase:1,t:none,t:lowercase,pass,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Klien HTTP skrip (dicatat)'"
 

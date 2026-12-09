@@ -159,3 +159,13 @@ readylist-scrapper
 google-maps-scraper-kit
 exhibitor-research-bot
 actionenginebot
+# 9 Des 2026 (ukur 24 jam sanke+shiro, lolos 200): penyedot gambar/konten untuk AI & pemanen data.
+# uk-nhs-data "internal fraud-research" 338 situs/hari; DomainScopeMatchAdvisor (scrapetheworld); AtlasIndexBot (kontak palsu .example).
+multimodal-image-fetch
+image-research-fetch
+promptingbot
+onesight-fetch
+uk-nhs-data
+domainscopematchadvisor
+atlasindexbot
+academicbotrtu
