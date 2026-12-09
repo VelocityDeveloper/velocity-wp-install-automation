@@ -15,6 +15,8 @@
   MENYERAH) + timer penjaga mati (27 Okt).
 - Dovecot: sama, penjaga velocity-dovecot-jaga Sanke (IMAP/LMTP tak menjawab 2x -> restart dovecot, MENYERAH; 28 Okt).
 - Formulir: journal velocityguard-form Sanke (>20 POST /keranjang/ per jam per domain) + timer pemantau mati (2 Nov).
+- Antrean FPM: tiap 5 mnt `ss -xln` Sanke + Shiro, soket php-fpm antre ≥ NOTIF_ANTREAN (200) atau AH00484 baru di
+  error_log Apache → notif + nama domain; satu notif saat kosong lagi (9 Des, okemov/platmerah).
 
 Opsi: --uji (cetak saja), --simulasi (hitung notif CPU/RAM/disk yang akan terkirim dari riwayat).
 """
@@ -375,6 +377,55 @@ def cek_fpm(st, uji, jaga="fpm"):
         s["timer"], s["journal_us"] = timer, akhir_us
 
 
+ANTREAN_SERVER = {"Sanke": "sanke", "Shiro": "shiro"}  # 9 Des: Apache MaxRequestWorkers penuh oleh antrean soket FPM satu situs (okemov sanke 5 Des, platmerah shiro 9 Des)
+ANTREAN_AMBANG = int(os.environ.get("NOTIF_ANTREAN", 200))  # normal 0–50; saat insiden 2.020 / 2.829
+ANTREAN_CMD = r"""ss -xln | awk -v b=AMBANG '$5 ~ /php-fpm\/php[0-9]+-[0-9]+\.sock$/ && $3+0>=b {print $3, $5}' | sort -u | while read q s; do
+  i=${s##*-}; i=${i%.sock}; u=$(getent passwd "$i" | cut -d: -f1)
+  d=$(head -1 "/usr/local/directadmin/data/users/$u/domains.list" 2>/dev/null)
+  printf 'Q\t%s\t%s\t%s\t%s\n' "$q" "$s" "${u:-uid$i}" "${d:--}"
+done
+printf 'M\t%s\n' "$(tail -n 50000 /var/log/httpd/error_log | grep AH00484 | tail -1 | cut -c2-25)"
+"""
+
+
+def cek_antrean(st, uji):
+    """Soket FPM antre ≥ ANTREAN_AMBANG atau AH00484 baru → notif sekali per kejadian + saat antrean kosong lagi."""
+    for nama, alias in ANTREAN_SERVER.items():
+        try:
+            r = subprocess.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15", alias, "bash -s"],
+                               input=ANTREAN_CMD.replace("AMBANG", str(ANTREAN_AMBANG)),
+                               capture_output=True, text=True, timeout=60)
+        except subprocess.TimeoutExpired:
+            continue
+        if r.returncode != 0:   # 255 = SSH gagal/server mati → urusan pengawas-server
+            continue
+        s = st["antrean"].setdefault(nama, {"soket": {}, "penuh": None})
+        q, penuh = {}, ""
+        for b in r.stdout.splitlines():
+            p = b.split("\t")
+            if p[0] == "Q" and len(p) == 5:
+                q[p[2]] = [int(p[1]), p[3], p[4]]
+            elif p[0] == "M" and len(p) == 2:
+                penuh = p[1].strip()
+        baru = {k: v for k, v in q.items() if k not in s["soket"]}
+        pulih = {k: v for k, v in s["soket"].items() if k not in q}
+        penuh_baru = bool(penuh) and s["penuh"] is not None and penuh != s["penuh"]
+        teks = []
+        if baru or penuh_baru:
+            teks.append(f"🔴 <b>{nama}: Apache terancam penuh — antrean soket FPM</b>")
+            teks += [f"• {d} ({u}): antre {n} — {k}" for k, (n, u, d) in sorted(baru.items(), key=lambda x: -x[1][0])]
+            if penuh_baru:
+                teks.append(f"• Apache MaxRequestWorkers penuh (AH00484) {penuh}")
+            teks.append("Tindakan: tambah host ke map /etc/nginx/velocity/batas-situs.conf (ulimit -n 1048576; nginx -t; "
+                        "systemctl reload nginx), lalu stop service+socket php-isolated-fpmXX@UID dan start socket-nya.")
+        if pulih:
+            teks.append(f"🟢 <b>{nama}: antrean FPM kembali di bawah {ANTREAN_AMBANG}</b>\n"
+                        + "\n".join(f"• {d} ({u})" for _, u, d in pulih.values()))
+        if teks and not kirim("\n".join(teks), uji):
+            continue
+        s["soket"], s["penuh"] = q, penuh
+
+
 def simulasi():
     st, keluar, per_hari = {}, [], {}
     for d in sorted(baca_riwayat(7 * 86400), key=lambda x: x["t"]):
@@ -406,7 +457,12 @@ def main():
     st.setdefault("dovecot", {})
     st.setdefault("form", {})
     st.setdefault("hw", {})
+    st.setdefault("antrean", {})
     cek_usage(st, a.uji)
+    try:
+        cek_antrean(st, a.uji)
+    except Exception as e:
+        print(f"antrean: {e}", file=sys.stderr)
     try:
         cek_hw(st, a.uji)
     except Exception as e:
