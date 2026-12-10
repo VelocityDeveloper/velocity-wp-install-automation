@@ -169,3 +169,7 @@ uk-nhs-data
 domainscopematchadvisor
 atlasindexbot
 academicbotrtu
+macrocrawler
+liststudioresearch
+htdl-research
+agentcensus-crawler

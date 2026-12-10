@@ -107,3 +107,8 @@ domainindexpoc
 # 9 Des 2026: 2ip bot (situs info domain, 1 IP menyapu ±216 situs/hari), CuteStat.
 2ip bot/
 cutestat
+citationcatalogsitemapbot
+veryhip
+shopcheckbot
+freeconnector/
+payme.io/bot

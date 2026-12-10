@@ -60,3 +60,4 @@ huaweicrawler
 ekhornsecurity
 # 9 Des 2026: ips-agent — pemindai (±380 req/hari, 49 situs sanke+shiro).
 ips-agent
+wp-extra/

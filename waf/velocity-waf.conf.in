@@ -91,6 +91,15 @@ SecRule SERVER_NAME "@rx ^(www\.)?sumberseragam\.com$" \
 SecRule REQUEST_FILENAME "@endsWith /wp-login.php" \
     "id:7700253,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Brute force wp-login ?cb= (kampanye 9 Des)',chain"
     SecRule ARGS_GET:cb "@rx ^[0-9]{10,13}$" "t:none"
+# 10 Des 2026: botnet content_operator (rssantoantoniusjopu 9 Des, matahari 25 Nov) sesudah login membuat
+# application password "auto-bootstrap"/"content-sync" lewat REST agar tetap bisa masuk walau sandi diganti.
+# Tolak POST pembuatan app password lewat REST KECUALI dari halaman profil wp-admin (Referer profile.php/user-edit.php,
+# dikirim browser saat admin asli membuat app password). Login aplikasi WP mobile (authorize-application.php) tidak kena.
+# Ukur 10 Des 24 jam sanke+shiro: 0 POST sah. Tanpa tag eksploit. Batal: hapus blok ini + pasang ulang.
+SecRule REQUEST_METHOD "@streq POST" \
+    "id:7700254,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Buat application password REST di luar wp-admin (botnet content_operator)',chain"
+    SecRule REQUEST_URI "@rx (?:/wp-json/|rest_route=/)wp/v2/users/[^/?&]+/application-passwords/?(?:$|[?&])" "t:none,t:urlDecodeUni,t:lowercase,chain"
+        SecRule REQUEST_HEADERS:Referer "!@rx /wp-admin/(?:profile|user-edit)\.php" "t:none,t:lowercase"
 SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/klien-skrip.txt" \
     "id:7700105,phase:1,t:none,t:lowercase,pass,log,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Klien HTTP skrip (dicatat)'"
 
