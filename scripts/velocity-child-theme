@@ -126,6 +126,10 @@ def design_ref(text):
             continue
         # Nilai kadang jatuh ke baris berikutnya (hyperlink Word jadi paragraf
         # sendiri); sesudahnya form berisi daftar contoh, jadi berhenti di sana.
+        # Label masih titik-titik bawaan form = klien tidak mengisi; baris sesudahnya daftar
+        # contoh (form Toko Online tanpa "pilihannya"; junkapro.com 2026-12-10 terpasang toko1).
+        if re.fullmatch(r'[\s:.…]*\.{3,}[\s.…]*', line[label.end():]):
+            continue
         for nxt in lines[i + 1:i + 5]:
             if not nxt or nxt.upper().startswith('HYPERLINK'):
                 continue
