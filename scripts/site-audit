@@ -143,6 +143,19 @@ function velocity_audit_isi_tema($dir)
         ob_start();
         do_action('justg_do_footer');
         $isi .= (string) ob_get_clean();
+        // Tema klasik menaruh statistik/sosmed di widget (theme-paket-biasa footer_statistik), bukan
+        // berkas tema: tanpa ini statistik_footer_tidak_ada palsu (wahyu-brahma-international.com 2026-12-10).
+        foreach ((array) wp_get_sidebars_widgets() as $sb => $ids) {
+            if ($sb === 'wp_inactive_widgets' || !is_array($ids)) {
+                continue;
+            }
+            foreach ($ids as $id) {
+                if (preg_match('/^(.+)-(\d+)$/', (string) $id, $m)) {
+                    $opt = get_option('widget_' . $m[1]);
+                    $isi .= isset($opt[$m[2]]) ? (string) wp_json_encode($opt[$m[2]]) : '';
+                }
+            }
+        }
     }
     return $isi;
 }
@@ -465,6 +478,11 @@ def main():
         return 1
     cfg = read_manifest(manifest)
     domain = cfg.get('domain', '').lower()
+    # Staging (manifest docroot=/site_url=): runner mengisi VELOCITY_LOKAL_* lewat muat_lokasi_manifest,
+    # pemanggil lain (audit-susulan) tidak -> 74 situs staging "tidak terbaca" (2026-12-10).
+    for kunci, env in (('docroot', 'VELOCITY_LOKAL_DOCROOT'), ('site_url', 'VELOCITY_LOKAL_URL')):
+        if cfg.get(kunci):
+            os.environ.setdefault(env, cfg[kunci])
     da_user = cfg.get('da_user', '')
     key = os.environ.get('WP_INSTALL_SSH_KEY_FILE', '')
     if not re.match(r'^[a-z0-9.-]+\.[a-z]{2,}$', domain) or not re.match(r'^[a-z][a-z0-9]*$', da_user):

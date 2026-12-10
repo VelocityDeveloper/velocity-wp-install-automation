@@ -1,7 +1,9 @@
 #!/usr/bin/env python3
 """Pasang ulang otomatis instalasi yang ditahan karena form belum menyebut referensi tema:
 `paket_f_tanpa_referensi_tema` (Paket F) dan `dp_tanpa_referensi_tema` (semua project DP
-berjenis Pembuatan WordPress, perintah user 2026-12-02; penahannya di installer-runner).
+berjenis Pembuatan WordPress, perintah user 2026-12-02) dan `tanpa_referensi_tema` (semua
+instalasi baru selain paket desain custom, perintah user 2026-12-10) dan
+`custom_tanpa_referensi_desain` (Paket G, Toko Online Custom & Portal Berita Custom, 2026-12-10); penahannya di installer-runner.
 
 Permintaan user 2026-12-02 (gifanisemesta.com, project DP, menunggu 4,5 jam
 sampai ada yang menjalankan apply lagi sesudah form dilengkapi):
@@ -38,7 +40,8 @@ from client_form import berkas_form  # noqa: E402  (sys.path diisi installer-aut
 from folder_klien import folder_klien  # noqa: E402
 
 PETA = ap.STATE / 'tunggu-referensi.json'
-TAHAN = ('paket_f_tanpa_referensi_tema', 'dp_tanpa_referensi_tema')
+TAHAN = ('paket_f_tanpa_referensi_tema', 'tanpa_referensi_tema', 'dp_tanpa_referensi_tema',
+         'custom_tanpa_referensi_desain')
 TUNGGU_MAKS = datetime.timedelta(days=30)
 
 
@@ -49,7 +52,7 @@ def sha_form(root, domain):
         h.update(p.read_bytes())
     try:
         baris = [b for b in (Path(root) / domain / f'{domain}.txt').read_text().splitlines()
-                 if b.startswith('velocity_child_theme=')]
+                 if b.startswith(('velocity_child_theme=', 'referensi_desain=', 'gaya_beranda='))]
     except OSError:
         baris = []
     h.update('\n'.join(baris).encode())

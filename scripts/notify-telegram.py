@@ -438,9 +438,18 @@ def build_message(domain, status, stage, paket='', theme='', maintenance='', log
                 f'Tindak lanjut: minta referensi desain ke klien (isi TEMPLATE YANG DIPILIH di form) '
                 f'atau tulis <code>velocity_child_theme=&lt;slug&gt;</code> di manifest. '
                 f'Installer jalan ulang otomatis maks 5 menit sesudah form/manifest berubah.')
-    if stage == 'dp_tanpa_referensi_tema':
-        # Project DP Pembuatan paket apa pun tanpa referensi tema (perintah user 2026-12-02).
-        return (f'⛔ <b>Instalasi project DP ditahan: belum ada referensi tema</b>\n{head}'
+    if stage == 'custom_tanpa_referensi_desain':
+        # Paket G / Toko Online Custom / Portal Berita Custom tanpa referensi desain (perintah user 2026-12-10).
+        return (f'⛔ <b>Instalasi ditahan: paket custom tanpa referensi desain</b>\n{head}'
+                f'Form klien tidak menyebut website contoh/demo dan tidak ada desain kiriman klien. '
+                f'WordPress belum dipasang.\n'
+                f'Tindak lanjut: minta referensi desain ke klien (isi website contoh di form) '
+                f'atau tulis <code>referensi_desain=&lt;url&gt;</code> / <code>gaya_beranda=&lt;gaya&gt;</code> '
+                f'di manifest. Installer jalan ulang otomatis maks 5 menit sesudah form/manifest berubah.')
+    if stage in ('tanpa_referensi_tema', 'dp_tanpa_referensi_tema'):
+        # Instalasi baru paket apa pun tanpa referensi tema (perintah user 2026-12-10; 2026-12-02
+        # hanya project DP = dp_tanpa_referensi_tema, nama lama tetap dikenali).
+        return (f'⛔ <b>Instalasi ditahan: belum ada referensi tema</b>\n{head}'
                 f'Form klien tidak menyebut desain/web contoh, jadi child theme tidak bisa dipilih. '
                 f'WordPress belum dipasang.\n'
                 f'Tindak lanjut: minta referensi desain ke klien (isi TEMPLATE YANG DIPILIH di form) '

@@ -135,8 +135,10 @@
         selesai: /install_complete|http_check:/, gagal: /remote_failed/, aktif: hanyaMode('apply') },
       // Paket F tanpa referensi tema (keputusan user 2026-10-07): apply instalasi baru ditahan sebelum
       // WordPress dipasang + notif Telegram; PM melengkapi referensi / velocity_child_theme= di manifest.
-      { id: 'tahanF', kol: 3, jalur: 2, nama: 'Ditahan: Paket F tanpa referensi', ket0: 'form tanpa demo/web contoh → WP tidak dipasang, notif Telegram',
-        mulai: /paket_f_tanpa_referensi_tema/, gagal: /\] FAILED: paket_f_tanpa_referensi_tema/, aktif: c => c.tahanF },
+      // Sejak 2026-12-10 semua instalasi baru (tanpa_referensi_tema; Paket G, Toko Online Custom &
+      // Portal Berita Custom: custom_tanpa_referensi_desain).
+      { id: 'tahanF', kol: 3, jalur: 2, nama: 'Ditahan: tanpa referensi tema', ket0: 'form tanpa demo/web contoh/desain klien → WP tidak dipasang, notif Telegram',
+        mulai: /tanpa_referensi_(tema|desain)/, gagal: /\] FAILED: [a-z_]*tanpa_referensi_(tema|desain)/, aktif: c => c.tahanF },
       { id: 'server', kol: 3, jalur: 3, nama: 'Cek server tujuan', ket0: 'SSH, akun DA / staging PC lokal, folder domain', mulai: /\] RUNNING: RUNNING_INSTALLER/,
         selesai: /"dry_run":"ok"|\] SUCCESS: DRY_RUN_OK/, gagal: /remote_not_ready|"status":"error"/,
         ketHasil: t => (/"dry_run":"ok"/.test(t) ? (hasilLokasi(t) ? 'staging siap' : 'server tujuan siap') : null),
@@ -670,7 +672,7 @@
         custom,
         f: paket ? paket === 'paketf' : null,
         // Apply Paket F yang ditahan karena form tanpa referensi tema (runner, 2026-10-07).
-        tahanF: /paket_f_tanpa_referensi_tema/.test(teks),
+        tahanF: /tanpa_referensi_(tema|desain)/.test(teks),
         // Paket E punya child theme baku (velocity-pakete), tidak lewat referensi form.
         e: paket ? paket === 'pakete' : null,
         // Landing Page Biasa: child theme velocity-landing, isi lewat scripts/landing-konten.
