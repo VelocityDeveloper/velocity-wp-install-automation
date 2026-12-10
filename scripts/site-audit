@@ -598,8 +598,10 @@ def main():
     dealer = (situs.get('gaya') or cfg.get('gaya_beranda', '')).strip().lower() == 'dealer'
     wajib = ['beranda', 'tentang-kami', 'galeri', 'berita', 'hubungi-kami']
     if paket_custom:
+        # Produk & Pemesanan tidak wajib (keputusan user 2026-12-10): banyak proyek sengaja menghapus/
+        # men-draf keduanya sesuai kebutuhan klien; form tetap dicek di bawah (boleh di Kontak).
         wajib += (['redaksi'] if paket_berita else ['test-drive', 'simulasi-kredit'] if dealer
-                  else ['layanan', 'produk', 'pemesanan'])
+                  else ['layanan'])
     # Slug padanan: situs FSE mengikuti menu referensi/desain klien (centralimpex.com
     # about/contact/products, jasakontraktorindo.com portofolio), bukan slug baku Paket G.
     padanan = {
