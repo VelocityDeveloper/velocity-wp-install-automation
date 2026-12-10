@@ -48,7 +48,14 @@ export PATH="/usr/local/bin:/usr/bin:/bin:$PATH"
 WP_BIN=""; for p in /usr/local/bin/wp /usr/bin/wp; do [[ -x "$p" ]] && WP_BIN="$p" && break; done
 [[ -n "$WP_BIN" ]] || { echo '{"gagal":"wp-cli_missing"}'; exit 0; }
 wp() { php -d memory_limit=512M "$WP_BIN" "$@" --path="$DOCROOT" --allow-root 2>/dev/null; }
-cat > /tmp/velocity-audit.php <<'PHP'
+# Alasan jelas di "situs_tidak_terbaca:<alasan>" (dulu "tidak_ada_keluaran"): manifest menunjuk folder
+# yang sudah dihapus / situs dibuat ulang non-WordPress (Laravel build/), 19 situs 2026-12-10.
+[[ -d "$DOCROOT" ]] || { echo "folder_tidak_ada" >&2; exit 0; }
+[[ -f "$DOCROOT/wp-config.php" || -f "$(dirname "$DOCROOT")/wp-config.php" ]] || { echo "bukan_wordpress" >&2; exit 0; }
+# Nama unik: audit-susulan --paralel menjalankan beberapa situs di server yang sama; dulu satu
+# /tmp/velocity-audit.php dihapus audit lain -> "situs_tidak_terbaca:pemilik|..." (2026-12-10).
+AUDIT_PHP=$(mktemp --suffix=.php /tmp/velocity-audit.XXXXXX)
+cat > "$AUDIT_PHP" <<'PHP'
 <?php
 /** Kumpulkan keadaan situs apa adanya; penilaian dilakukan di sisi installer. */
 $tema = wp_get_theme();
@@ -369,8 +376,8 @@ if [[ -d "$W" ]]; then
   c=$(find "$W" -xdev \( ! -user "${p%%:*}" -o ! -group "${p#*:}" \) -printf '%u:%P\n' 2>/dev/null | head -3 | paste -sd' ' || true)
   echo "pemilik|$p|$n|$c"
 fi
-wp eval-file /tmp/velocity-audit.php
-rm -f /tmp/velocity-audit.php
+wp eval-file "$AUDIT_PHP"
+rm -f "$AUDIT_PHP"
 '''
 
 
