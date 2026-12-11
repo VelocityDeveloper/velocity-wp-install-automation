@@ -235,6 +235,12 @@ SecRule REQUEST_FILENAME|ARGS:/^rest[^a-z0-9]route$/ "@rx (?:/wp-json/+|^/*)batc
     SecRule &REQUEST_HEADERS:X-WP-Nonce "@eq 0" "t:none,chain"
     SecRule &ARGS:_wpnonce "@eq 0" "t:none,chain"
     SecRule &REQUEST_HEADERS:Authorization "@eq 0" "t:none"
+# 11 Des 2026: wp2shell (47.88.87.155, UA "wp2shell") lolos 207 di smk-wh2sby (sanke) dengan cookie wordpress_logged_in_ PALSU
+# + nonce/Authorization palsu (melewati 7700218-7700220). Cookie login asli WP selalu "user|expiration|token43|hmac64".
+# Batch dengan cookie login yang bentuknya bukan cookie WP = palsu → 403. Ukur 48 jam sanke+shiro: batch lolos 3 (semua penyerang ini).
+SecRule REQUEST_FILENAME|ARGS:/^rest[^a-z0-9]route$/ "@rx (?:/wp-json/+|^/*)batch(?:/|$)" \
+    "id:7700255,phase:2,t:none,t:urlDecodeUni,t:removeWhitespace,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - REST batch/v1 cookie login palsu (wp2shell CVE-2026-63030)',chain"
+    SecRule REQUEST_COOKIES:/^wordpress_logged_in/ "!@rx ^[^|]+\|[0-9]{9,11}\|[A-Za-z0-9]{43}\|[0-9a-f]{64}$" "t:none,t:urlDecodeUni"
 # wp-file-manager (elFinder, action mk_file_folder_manager): buat/ganti nama/unggah berkas .php atau simpan isi berkode PHP
 # = webshell (23 Okt montesso: admin bocor → mkfile search_template_*.php). Ukur access log 6 server: 2 hit, keduanya peretas.
 SecRule ARGS:action "@streq mk_file_folder_manager" \

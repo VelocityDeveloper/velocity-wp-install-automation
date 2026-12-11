@@ -61,3 +61,5 @@ ekhornsecurity
 # 9 Des 2026: ips-agent — pemindai (±380 req/hari, 49 situs sanke+shiro).
 ips-agent
 wp-extra/
+# 11 Des 2026: wp2shell — UA alat eksploit CVE-2026-63030 (batch/v1 dgn cookie palsu, smk-wh2sby sanke).
+wp2shell
