@@ -7,6 +7,7 @@ import { useRouter } from 'vue-router'
 import Ikon from '../components/Ikon.vue'
 import Dialog from '../components/Dialog.vue'
 import PilihOnProgress from '../components/laravel/PilihOnProgress.vue'
+import PilihCrm from '../components/laravel/PilihCrm.vue'
 import PilihNama from '../components/laravel/PilihNama.vue'
 import UbahStatus from '../components/laravel/UbahStatus.vue'
 import HapusProyek from '../components/laravel/HapusProyek.vue'
@@ -29,7 +30,7 @@ const perluRestart = computed(() => (srv.data.value?.server || []).filter((s) =>
 
 const STACK = ['Laravel 13', 'Inertia', 'Vue 3 + TypeScript', 'Tailwind 4', 'shadcn-vue / reka-ui', 'Fortify', 'Wayfinder', 'Pest', 'Boost', 'MariaDB']
 
-const form = reactive({ judul: '', klien: '', onprogress: '' })
+const form = reactive({ judul: '', klien: '', onprogress: '', crm: null })
 const status = ref({ kelas: '', teks: '' })
 const mengirim = ref(false)
 const baruBuka = ref(false)
@@ -42,7 +43,8 @@ async function buat() {
   mengirim.value = true
   status.value = { kelas: '', teks: '' }
   try {
-    const r = await kirim('/api/laravel/p', { ...form, oleh: namaSaya.value.trim() })
+    const { crm, ...isi } = form
+    const r = await kirim('/api/laravel/p', { ...isi, crm_id: crm?.id || null, oleh: namaSaya.value.trim() })
     router.push(`/installer/laravel/${r.slug}`)
   } catch (e) {
     status.value = { kelas: 'bahaya', teks: pesanGalat(e) }
@@ -59,11 +61,18 @@ const saring = tabUrl('tahap', 'semua', { boleh: SARING.map((s) => s.nilai) })
 const aktif = (p) => (p.status_proyek || 'aktif') === 'aktif'
 const cocok = (p, n) => (n in STATUS_PROYEK ? p.status_proyek === n
   : aktif(p) && (n === 'semua' ? p.tahap !== 'selesai' : p.tahap === n))
-// Cari domain: cocokkan ke domain, folder On Progress, judul, klien, slug & nama app (domain kadang hanya ada di judul)
-const cari = ref('')
+// Cari domain: cocokkan ke domain, folder On Progress, judul, klien, slug, nama app & project CRM tertaut (domain + ID).
+// Di URL (?cari=notariseri.id) supaya bisa ditautkan dari CRM project_list.
+const cari = tabUrl('cari', '')
+// Nomor WA ditulis macam-macam (0812-6463-7150, 62812…, +62 812 …): kata kunci tanpa huruf & ≥8 angka dicocokkan
+// sebagai angka saja tanpa awalan 62/0, terhadap angka di tiap kolom.
+const angkaHp = (k) => (/[a-z]/i.test(k) ? '' : k.replace(/\D/g, '').replace(/^(62|0)/, ''))
 const cocokCari = (p) => {
   const k = cari.value.trim().toLowerCase()
-  return !k || [p.domain, p.onprogress, p.judul, p.klien, p.slug, p.app].some((v) => v && String(v).toLowerCase().includes(k))
+  if (!k) return true
+  const hp = angkaHp(k)
+  return [p.domain, p.onprogress, p.judul, p.klien, p.slug, p.app, p.crm?.domain, p.crm?.id].some((v) => v && (String(v).toLowerCase().includes(k)
+    || (hp.length >= 8 && String(v).replace(/\D/g, '').includes(hp))))
 }
 const tersaring = computed(() => proyek.value.filter((p) => cocok(p, saring.value) && cocokCari(p)))
 // Paginasi 10 project per halaman; nomor halaman di URL (?hal=2) supaya tombol Kembali dari detail project
@@ -152,7 +161,7 @@ const JOB = { susun: 'Claude menyusun brief', diagram: 'Claude menyusun ERD & fl
     <div class="aksi-atas">
       <button type="button" class="tombol" @click="bukaBaru"><Ikon nama="tambah" :ukuran="18" /> Project baru</button>
       <button type="button" class="tombol garis" @click="alurBuka = true">Alur</button>
-      <input v-model="cari" class="cari" type="search" placeholder="Cari domain…" aria-label="Cari project berdasarkan domain" autocomplete="off" @input="halUrl = '1'">
+      <input v-model="cari" class="cari" type="search" placeholder="Cari domain / nomor WA…" aria-label="Cari project berdasarkan domain atau nomor WA klien" autocomplete="off" @input="halUrl = '1'">
     </div>
 
     <Dialog :buka="baruBuka" judul="Project baru" lebar="560px" @tutup="baruBuka = false">
@@ -170,6 +179,11 @@ const JOB = { susun: 'Claude menyusun brief', diagram: 'Claude menyusun ERD & fl
           <label for="op-baru"><span class="label">Relasi On Progress <em>opsional</em></span></label>
           <PilihOnProgress id="op-baru" v-model="form.onprogress" />
           <small>Saat diskusi awal folder biasanya belum ada — bisa dihubungkan nanti sebelum install.</small>
+        </div>
+        <div class="isian">
+          <label for="crm-baru"><span class="label">Project CRM <em>opsional</em></span></label>
+          <PilihCrm id="crm-baru" v-model="form.crm" />
+          <small>Project di new.velocitydeveloper.net/project_list; belum ada order → tautkan nanti dari halaman project.</small>
         </div>
         <div v-if="!namaSaya.trim()" class="isian">
           <span class="label">Dicatat sebagai</span>
@@ -241,6 +255,7 @@ const JOB = { susun: 'Claude menyusun brief', diagram: 'Claude menyusun ERD & fl
           <p class="redup meta">
             <template v-if="p.klien">{{ p.klien }} · </template>
             <template v-if="p.onprogress">On Progress: {{ p.onprogress }}</template><template v-else>belum ada relasi On Progress</template>
+            <template v-if="p.crm"> · CRM #{{ p.crm.id }}{{ p.crm.domain ? ` ${p.crm.domain}` : '' }}</template>
             <template v-if="p.brief_versi"> · brief v{{ p.brief_versi }}</template>
             <template v-if="p.fitur_total"> · {{ p.fitur_total }} fitur, agen {{ hariJam(p.jam_agen) }}, webmaster {{ hariJam(p.jam_webmaster) }}, total {{ hariJam(p.jam_agen + p.jam_webmaster) }}</template>
             <template v-if="'token' in p"> · <button v-if="p.token" type="button" class="token tombol-token" :title="judulToken(p.token) + '\nKlik untuk rincian per alur'" @click.prevent.stop="router.push(`/token/proyek?cari=${p.slug}`)">{{ angkaToken(p.token.total) }} token</button><span v-else class="token" title="Belum ada pemakaian token Claude">0 token</span></template>

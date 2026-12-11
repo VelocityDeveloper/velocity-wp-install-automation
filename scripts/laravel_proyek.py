@@ -28,7 +28,7 @@ import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import contextmanager
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, quote
 
 import server_dev  # (server dev Laravel: status, nyala/mati/restart)
 
@@ -108,6 +108,90 @@ def tim_crm():
             if lama:
                 tulis_json(TIM_CACHE, cadangan)
             return cadangan
+
+
+# --- Relasi project CRM (11 Des 2026, permintaan user) ------------------------------------------------------
+# proyek.json 'crm' = {id, domain, jenis, tgl_masuk} dari tb_cs_main_project, supaya project bisa dicari pakai domain /
+# ID CRM walau domain produksi belum diisi. Data selalu diambil ulang dari CRM (akun baca), bukan dari isian browser.
+def _crm_get(jalur):
+    r = subprocess.run([str(CRM_API), jalur], capture_output=True, text=True, timeout=30)
+    if not r.stdout.strip():
+        raise OSError('jawaban CRM kosong')  # curl gagal / CRM mati
+    return json.loads(r.stdout)
+
+
+def _crm_ringkas(x):
+    return {'id': int(x['id']), 'domain': str((x.get('webhost') or {}).get('nama_web') or '').strip().lower()[:120],
+            'jenis': str(x.get('jenis') or '')[:80], 'tgl_masuk': str(x.get('tgl_masuk') or '')[:10]}
+
+
+def angka_hp(teks):
+    """'0812-6463-7150' / '+62 812 6463 7150' -> '81264637150' (tanpa awalan 62/0); '' bila bukan nomor HP."""
+    t = str(teks or '')
+    if re.search(r'[a-z]', t, re.I):
+        return ''
+    d = re.sub(r'^(62|0)', '', re.sub(r'\D', '', t))
+    return d if len(d) >= 8 else ''
+
+
+def crm_terpakai():
+    """{id CRM: slug} project Laravel yang sudah ditautkan."""
+    hasil = {}
+    for d in (PROYEK.iterdir() if PROYEK.is_dir() else []):
+        c = (baca_json(d / 'proyek.json', {}) or {}).get('crm') or {}
+        if c.get('id'):
+            hasil[int(c['id'])] = d.name
+    return hasil
+
+
+def cari_crm(q):
+    """Nomor HP -> project milik customer CRM dengan HP itu; teks >=3 huruf -> cari jenis/deskripsi/domain CRM.
+    Perpanjangan dibuang (bukan project pengerjaan). Terbaru dulu, maks 30."""
+    q, hp = str(q or '').strip()[:80], angka_hp(q)
+    try:
+        if hp:
+            hasil = []
+            for c in ((_crm_get('/api/api/customer-mirip?hp=0' + hp) or {}).get('data') or [])[:3]:
+                hasil += (_crm_get(f'/api/api/billing?customer_id={int(c["id"])}&per_page=50') or {}).get('data') or []
+        elif len(q) >= 3:
+            hasil = _crm_get('/api/api/cs_main_project_search/' + quote(q, safe=''))
+        else:
+            return []
+    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError):
+        raise ValueError('crm_gagal')
+    if not isinstance(hasil, list):  # 404 {"message": ...}
+        return []
+    pakai = crm_terpakai()
+    baris = [{**_crm_ringkas(x), 'dipakai': pakai.get(int(x['id']))} for x in hasil
+             if isinstance(x, dict) and x.get('id') and str(x.get('jenis') or '').strip().lower() != 'perpanjangan']
+    return sorted({b['id']: b for b in baris}.values(), key=lambda b: b['tgl_masuk'], reverse=True)[:30]
+
+
+def ambil_crm(id_crm):
+    try:
+        x = _crm_get(f'/api/api/cs_main_project/{int(id_crm)}')
+    except (OSError, ValueError, TypeError, subprocess.SubprocessError):
+        raise ValueError('crm_gagal')  # CRM tak terjangkau / jawaban bukan JSON
+    if not isinstance(x, dict) or not x.get('id'):
+        raise ValueError('crm_tidak_ada')  # 404 {"message": ...}
+    return _crm_ringkas(x)
+
+
+def ubah_crm(slug, payload):
+    """Tautkan / lepas project CRM. Boleh kapan saja (juga sesudah install / saat Batal-Ditunda): hanya metadata."""
+    oleh = _teks(payload, 'oleh', True)
+    id_crm = payload.get('id')
+    if id_crm:
+        c = ambil_crm(id_crm)
+        lain = crm_terpakai().get(c['id'])
+        if lain and lain != slug:
+            raise ValueError('crm_dipakai')
+        ubah_proyek(slug, lambda p: p.update(crm=c))
+        catat(slug, oleh, f'menautkan project CRM #{c["id"]} ({c["domain"] or c["jenis"]})')
+        return {'crm': c}
+    ubah_proyek(slug, lambda p: p.pop('crm', None))
+    catat(slug, oleh, 'melepas tautan project CRM')
+    return {'crm': None}
 
 
 def jatah_agen_harian(slug):
@@ -439,7 +523,7 @@ def ringkas(slug):
     inst = install_state(slug)
     hitung = {s: sum(1 for f in fitur if f.get('status') == s) for s in STATUS_FITUR}
     return {
-        **{k: p.get(k) for k in ('slug', 'judul', 'klien', 'domain', 'onprogress', 'app', 'pm', 'dibuat', 'estimasi_kunci', 'catatan_tim')},
+        **{k: p.get(k) for k in ('slug', 'judul', 'klien', 'domain', 'onprogress', 'app', 'pm', 'dibuat', 'estimasi_kunci', 'catatan_tim', 'crm')},
         'tahap': tahap(p, fitur, inst), 'job': pekerjaan(slug),
         'status_proyek': status_proyek(p), 'status_info': p.get('status'),
         'fitur_total': len(fitur), 'fitur_status': hitung,
@@ -706,6 +790,10 @@ def saran_app(p):
 def buat(payload):
     judul, klien, oleh = _teks(payload, 'judul', True), _teks(payload, 'klien'), _teks(payload, 'oleh', True)
     onprogress = cek_onprogress(payload.get('onprogress'))
+    # Relasi CRM dicek sebelum folder dibuat: gagal di sini tidak meninggalkan project setengah jadi
+    crm = ambil_crm(payload['crm_id']) if payload.get('crm_id') else None
+    if crm and crm['id'] in crm_terpakai():
+        raise ValueError('crm_dipakai')
     with _kunci_mulai:
         slug = id_berikut()
         folder(slug).mkdir(parents=True)
@@ -713,6 +801,9 @@ def buat(payload):
                                               'domain': domain_dari(onprogress), 'pm': oleh, 'dibuat': sekarang(), 'riwayat': []})
     tulis_json(folder(slug) / 'fitur.json', [])
     catat(slug, oleh, 'membuat project' + (f' (relasi On Progress {onprogress})' if onprogress else ''))
+    if crm:
+        ubah_proyek(slug, lambda p: p.update(crm=crm))
+        catat(slug, oleh, f'menautkan project CRM #{crm["id"]} ({crm["domain"] or crm["jenis"]})')
     return {'slug': slug}
 
 
@@ -1841,10 +1932,10 @@ AKSI_POST = {
     'pilih_platform': pilih_platform, 'hapus_dokumen': hapus_dok, 'tanya': tandai_pertanyaan,
     'rangkuman': lambda s, b: mulai_brief(s, b, 'rangkuman'),
     'contoh': lambda s, b: mulai_brief(s, b, 'contoh'), 'terbitkan_contoh': aksi_terbitkan_contoh,
-    'acc_desain': acc_desain, 'catatan_tim': ubah_catatan_tim,
+    'acc_desain': acc_desain, 'catatan_tim': ubah_catatan_tim, 'crm': ubah_crm,
 }
 KODE_GALAT = {'server_tidak_dikenal': 404, 'server_selalu_nyala': 409, 'systemctl_gagal': 500, 'sedang_berjalan': 409, 'slug_dipakai': 409, 'folder_exists': 409, 'sudah_diinstall': 409,
-              'sudah_dikunci': 409, 'proyek_nonaktif': 409, 'alasan_wajib': 400, 'konfirmasi_salah': 400, 'url_tidak_sah': 400, 'preview_belum_diatur': 503, 'payload_too_large': 413, 'db_root_missing': 503, 'no_port': 503, 'tidak_ada': 404}
+              'sudah_dikunci': 409, 'proyek_nonaktif': 409, 'alasan_wajib': 400, 'konfirmasi_salah': 400, 'url_tidak_sah': 400, 'preview_belum_diatur': 503, 'payload_too_large': 413, 'crm_dipakai': 409, 'crm_tidak_ada': 404, 'crm_gagal': 502, 'db_root_missing': 503, 'no_port': 503, 'tidak_ada': 404}
 
 
 def handle(metode, path, query, payload):
@@ -1871,6 +1962,8 @@ def handle(metode, path, query, payload):
                     return 200, {'job': pekerjaan(bagian[1]), 'versi_berkas': versi_detail(bagian[1])}
                 d = detail(bagian[1])
                 return (200, d) if d else (404, {'error': 'tidak_ada'})
+            if bagian == ['crm']:
+                return 200, {'hasil': cari_crm((parse_qs(query).get('q') or [''])[0])}
             if bagian == ['onprogress']:
                 return 200, {'hasil': cari_onprogress((parse_qs(query).get('q') or [''])[0])}
             return 404, {'error': 'tidak_ada'}
@@ -1881,7 +1974,7 @@ def handle(metode, path, query, payload):
         if len(bagian) == 3 and bagian[0] == 'p' and ID_RE.match(bagian[1]) and bagian[2] in AKSI_POST:
             if not (folder(bagian[1]) / 'proyek.json').is_file():
                 return 404, {'error': 'tidak_ada'}
-            if bagian[2] not in ('status', 'hapus', 'catatan_tim') and status_proyek(baca_json(folder(bagian[1]) / 'proyek.json', {})) != 'aktif':
+            if bagian[2] not in ('status', 'hapus', 'catatan_tim', 'crm') and status_proyek(baca_json(folder(bagian[1]) / 'proyek.json', {})) != 'aktif':
                 raise ValueError('proyek_nonaktif')
             return 200, AKSI_POST[bagian[2]](bagian[1], payload)
         return 404, {'error': 'tidak_ada'}

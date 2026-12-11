@@ -12,6 +12,8 @@ Sumber: /api/installer (installer-status.service, daftar yang sama dengan /insta
 Status per domain: selesai | gagal | berjalan | antre. Domain yang belum disentuh automation tidak
 dikirim; CRM memberinya label kuning untuk jenis project di `jenis_install`.
 Dikirim bila isinya berubah, atau paling lambat tiap jam supaya CRM tahu datanya masih segar.
+Sejak 11 Des 2026 ikut dikirim `laravel` = {id project CRM: slug Aplikasi Custom} dari /api/laravel (relasi CRM di
+proyek.json) -> tombol "Laravel project-xxx" di project_list yang membuka project itu di dash.
 """
 import argparse
 import hashlib
@@ -27,6 +29,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'services'))
 from installer_status import INSTALL_JENIS  # noqa: E402
 
 API_LOKAL = 'http://127.0.0.1:9121/api/installer'
+API_LARAVEL = 'http://127.0.0.1:9121/api/laravel'
 URL_CRM = 'https://new.velocitydeveloper.net/api/api/public/installer-status'
 KUNCI = '/etc/velocity/secrets/project_list_api_key'
 CATATAN = Path('/var/lib/velocity/setor-status-ai.json')
@@ -91,7 +94,10 @@ def main():
         s = status_domain(x)
         if s:
             domain[str(x['domain']).lower()] = s
-    isi = {'jenis_install': sorted(INSTALL_JENIS), 'domain': dict(sorted(domain.items()))}
+    with urllib.request.urlopen(API_LARAVEL, timeout=60) as r:
+        laravel = {str(p['crm']['id']): p['slug'] for p in json.load(r).get('proyek') or [] if (p.get('crm') or {}).get('id')}
+    isi = {'jenis_install': sorted(INSTALL_JENIS), 'domain': dict(sorted(domain.items())),
+           'laravel': dict(sorted(laravel.items(), key=lambda x: int(x[0])))}
     sidik = hashlib.sha1(json.dumps(isi, sort_keys=True).encode()).hexdigest()
     isi['dibuat'] = int(time.time())
     if a.cetak:

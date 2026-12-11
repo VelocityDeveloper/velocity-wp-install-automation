@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Ikon from '../components/Ikon.vue'
 import Dialog from '../components/Dialog.vue'
 import PilihOnProgress from '../components/laravel/PilihOnProgress.vue'
+import PilihCrm from '../components/laravel/PilihCrm.vue'
 import PilihNama from '../components/laravel/PilihNama.vue'
 import TahapBrief from '../components/laravel/TahapBrief.vue'
 import TahapEstimasi from '../components/laravel/TahapEstimasi.vue'
@@ -101,6 +102,22 @@ function bukaIdentitas() {
 const statusBuka = ref(false)
 const hapusBuka = ref(false)
 const mengaktifkan = ref(false)
+// Tautan project CRM (boleh kapan saja, juga sesudah install): hanya metadata untuk pencarian
+const crmBuka = ref(false)
+const crmPilih = ref(null)
+const crmStatus = ref('')
+function bukaCrm() {
+  crmPilih.value = d.value.crm || null
+  crmStatus.value = ''
+  crmBuka.value = true
+}
+async function simpanCrm() {
+  try {
+    await aksi(id.value, 'crm', { id: crmPilih.value?.id || null })
+    crmBuka.value = false
+    muat()
+  } catch (e) { crmStatus.value = pesanGalat(e) }
+}
 const nonaktif = computed(() => (d.value?.status_proyek || 'aktif') !== 'aktif')
 async function aktifkan() {
   mengaktifkan.value = true
@@ -147,6 +164,7 @@ async function simpanIdentitas() {
             <template v-if="d.klien">{{ d.klien }} · </template>
             <template v-if="d.onprogress">On Progress: <b>{{ d.onprogress }}</b></template><template v-else>belum ada relasi On Progress</template>
             <template v-if="d.domain"> · {{ d.domain }}</template>
+            <template v-if="d.crm"> · CRM <b>#{{ d.crm.id }}</b> {{ d.crm.domain }} ({{ d.crm.jenis }})</template>
             · PM {{ d.pm }} · dibuat {{ tanggalWaktu(d.dibuat) }}
           </p>
         </div>
@@ -159,6 +177,7 @@ async function simpanIdentitas() {
           <a v-else-if="srv?.port && srv.kondisi !== 'tidak_ada'" class="tombol garis kecil" :href="alamatDev(srv.port, srvLanIp)" target="_blank" rel="noopener"><Ikon nama="luar" :ukuran="16" /> Buka dev :{{ srv.port }}</a>
           <button v-if="!nonaktif" type="button" class="tombol garis kecil tunda" @click="statusBuka = true">Tunda / Batal</button>
           <button v-if="!terinstall" type="button" class="tombol garis kecil" @click="bukaIdentitas"><Ikon nama="sunting" :ukuran="16" /> Ubah identitas / relasi</button>
+          <button type="button" class="tombol garis kecil" @click="bukaCrm">{{ d.crm ? `CRM #${d.crm.id}` : 'Tautkan project CRM' }}</button>
           <button v-if="!d.app && !d.install?.status" type="button" class="tombol bahaya kecil" @click="hapusBuka = true"><Ikon nama="sampah" :ukuran="16" /> Hapus</button>
         </div>
       </header>
@@ -209,6 +228,21 @@ async function simpanIdentitas() {
 
     <UbahStatus :p="statusBuka ? d : null" @tutup="statusBuka = false" @ubah="muat" />
     <HapusProyek :p="hapusBuka ? d : null" @tutup="hapusBuka = false" @hapus="router.push('/installer/laravel')" />
+
+    <Dialog :buka="crmBuka" judul="Project CRM" lebar="560px" @tutup="crmBuka = false">
+      <form class="formulir" @submit.prevent="simpanCrm">
+        <div class="isian">
+          <label for="crm-ubah"><span class="label">Project di new.velocitydeveloper.net/project_list</span></label>
+          <PilihCrm id="crm-ubah" v-model="crmPilih" :kecuali="d?.slug" />
+          <small>Cari pakai domain, kata kunci, atau nomor WA klien. Dipakai untuk pencarian di daftar Aplikasi Custom.</small>
+        </div>
+        <p v-if="crmStatus" class="pesan-status bahaya">{{ crmStatus }}</p>
+        <div class="aksi-dialog">
+          <button type="button" class="tombol garis" @click="crmBuka = false">Batal</button>
+          <button type="submit" class="tombol" :disabled="!namaSaya.trim() || (crmPilih?.id || null) === (d?.crm?.id || null)">Simpan</button>
+        </div>
+      </form>
+    </Dialog>
 
     <Dialog :buka="dialogBuka" judul="Identitas project" lebar="560px" @tutup="dialogBuka = false">
       <form class="formulir" @submit.prevent="simpanIdentitas">
