@@ -112,3 +112,6 @@ veryhip
 shopcheckbot
 freeconnector/
 payme.io/bot
+# 11 Des 2026: WPCensusBot (sensus WordPress, 316 situs/24 jam dari Contabo), DoWatchBot (dowatch.io, 404 req/58 situs).
+wpcensusbot
+dowatchbot

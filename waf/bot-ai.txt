@@ -173,3 +173,8 @@ macrocrawler
 liststudioresearch
 htdl-research
 agentcensus-crawler
+# 11 Des 2026: ConareBot (conare.ai, 352 req/9 situs), EnrikCrawler (enrik.ai, pemanen kontak), ContactCrawler, fleet-site-survey — 0 trafik sah.
+conarebot
+enrikcrawler
+contactcrawler/
+fleet-site-survey
