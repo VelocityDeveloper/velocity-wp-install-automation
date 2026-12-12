@@ -21,7 +21,8 @@ ABAIKAN = L.REF_ABAIKAN + ('laravel.', 'project-')
 # Project aplikasi HP: 'aplikasi Android/iOS', apk, flutter. Bukan sekadar kata Android ('+ API Android' = web).
 APK = re.compile(r'\b(?:aplikasi|app)\s+(?:android|ios|mobile|hp)\b|\bapk\b|flutter|^android', re.I)
 # Order yang bukan pengerjaan aplikasi (hosting/iklan/email) tidak pernah jadi pasangan project Laravel
-BUKAN_KERJA = re.compile(r'space|iklan|email|domain$|hosting$|perpanjang', re.I)
+# "Pembuatan Tanpa Domain(+Hosting)" = project pengerjaan, bukan order domain/hosting
+BUKAN_KERJA = re.compile(r'space|iklan|email|^(?!pembuatan).*(domain|hosting)$|perpanjang', re.I)
 LEBIH_LAMA = 45 * 86400  # order CRM >45 hari sebelum project dibuat = order lama klien, bukan project ini
 
 
