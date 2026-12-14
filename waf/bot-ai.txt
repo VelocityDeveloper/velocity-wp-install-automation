@@ -178,3 +178,16 @@ conarebot
 enrikcrawler
 contactcrawler/
 fleet-site-survey
+# 14 Des 2026: pircrawl (riset Berkeley, 12,7 rb req 200/hari sanke), BarrigazBot (2,4 rb+1,9 rb), LexoreParser, ClonityBot,
+# wwwwdata, AletheiaParentChildDiscovery, crawl-frontier-feed, SofoWorldBot, ez-scrape-research, aicrawler.store, leadengine/.
+pircrawl
+barrigazbot
+lexoreparser
+clonitybot
+wwwwdata/
+aletheiaparentchilddiscovery
+crawl-frontier-feed
+sofoworldbot
+ez-scrape-research
+aicrawler.store
+leadengine/

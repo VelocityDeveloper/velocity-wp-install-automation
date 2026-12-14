@@ -115,3 +115,13 @@ payme.io/bot
 # 11 Des 2026: WPCensusBot (sensus WordPress, 316 situs/24 jam dari Contabo), DoWatchBot (dowatch.io, 404 req/58 situs).
 wpcensusbot
 dowatchbot
+# 14 Des 2026: GrapescaleBot (±1,9 rb req 200/hari per server, 900+ situs), PipericBot, PromoPilotBot, StackogramBot,
+# WidesykerBot, AwarioSmartBot, findfiles.net-linkchecker, PlacesDataBot.
+grapescalebot
+pipericbot
+promopilotbot
+stackogrambot
+widesykerbot
+awariosmartbot
+findfiles.net-linkchecker
+placesdatabot
