@@ -125,3 +125,13 @@ widesykerbot
 awariosmartbot
 findfiles.net-linkchecker
 placesdatabot
+# Ditambah 15 Des 2026 (ukur sanke+shiro 24 jam, status 200 lolos ke PHP): scraper direktori/lead, alat SEO, pemindai.
+# BizDirectBot ±960 (548 situs, 185 IP GCP), MetroMexLeadBot ±200, crawl/0 ±230 (headless, 1 IP), PoweredByBot (keywordseverywhere),
+# FokalsBot, ToweyaBot, SourceIP-Sweep (geofeed). coccocbot/YaComBot (mesin pencari) & Audigent/bidswitch (iklan) TIDAK masuk.
+bizdirectbot
+metromexleadbot
+crawl/0)
+poweredbybot
+fokalsbot
+toweyabot
+sourceip-sweep
