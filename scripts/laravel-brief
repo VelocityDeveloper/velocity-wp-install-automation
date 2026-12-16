@@ -238,6 +238,24 @@ def platform_susun(slug):
     return PLATFORM_LAIN.format(nama=nama, stack=stack, cara=CARA_PLATFORM.get(jalur, CARA_PLATFORM['lainnya']))
 
 
+def platform_kini(slug):
+    """Nama platform yang sedang dipilih, dicatat di proyek.json saat PRD/diagram disusun (prd_platform, diagram_platform)."""
+    jalur, nama, _ = opsi_pilihan(slug)
+    return nama if jalur and jalur != 'laravel_vue' else 'Laravel + Vue'
+
+
+def pesan_platform_lama(slug, p, kunci):
+    """Draf lama dari platform lain tidak boleh "dipertahankan" (project-022 20 Okt: PRD WordPress terbawa ke Laravel)."""
+    lama, kini = p.get(kunci), platform_kini(slug)
+    if lama and lama != kini:
+        return (f'PERHATIAN: draf lama di bawah disusun untuk platform **{lama}**, sedangkan platform sekarang **{kini}**. '
+                'JANGAN pertahankan isi khusus platform lama (stack, plugin/paket, istilah teknis, struktur, cara kerja); '
+                'suntingan PM tetap dipertahankan sebatas kebutuhan klien (peran, fitur, data, keputusan). Pakai draf '
+                f'lama sebagai acuan cakupan, lalu tulis ulang untuk {kini} tanpa memangkas cakupan.\n\n')
+    return ('Bila draf lama memakai stack/istilah platform lain dari platform di prompt ini, tulis ulang bagian itu '
+            'untuk platform sekarang (jangan dipertahankan), tanpa memangkas cakupan.\n\n')
+
+
 # Estimasi (user 2026-10-03: estimasi untuk semua platform). Laravel + Vue = agen Claude Code per fitur + webmaster
 # memeriksa; platform lain = webmaster mengerjakan semuanya (jam_agen 0, install & agen otomatis tetap khusus Laravel).
 ESTIMASI_LARAVEL = {
@@ -479,7 +497,7 @@ def prompt_untuk(slug, jenis, p):
         lama = ''
         if lama_prd or lama_design:
             lama = ('Sudah ada draf sebelumnya (mungkin sudah disunting PM). PERTAHANKAN suntingan PM, perbarui hanya '
-                    'bagian yang berubah karena catatan baru.\n\n'
+                    'bagian yang berubah karena catatan baru.\n\n' + pesan_platform_lama(slug, p, 'prd_platform') +
                     f'<prd_lama>\n{lama_prd}\n</prd_lama>\n\n<design_lama>\n{lama_design}\n</design_lama>')
         ganti.update({'{{CATATAN}}': catatan, '{{DOKUMEN_LAMA}}': lama, '{{PLATFORM}}': platform_susun(slug),
                       '{{RANGKUMAN}}': teks_rangkuman(slug, p),
@@ -489,7 +507,7 @@ def prompt_untuk(slug, jenis, p):
         lama = ''
         if lama_db or lama_flow:
             lama = ('Sudah ada versi sebelumnya (mungkin sudah disunting PM). PERTAHANKAN suntingan PM, perbarui hanya yang '
-                    'berubah karena PRD.\n\n'
+                    'berubah karena PRD.\n\n' + pesan_platform_lama(slug, p, 'diagram_platform') +
                     f'<database_lama>\n{lama_db}\n</database_lama>\n\n<flowchart_lama>\n{lama_flow}\n</flowchart_lama>')
         ganti.update({'{{PRD}}': L.baca_teks(slug, 'PRD.md'), '{{DOKUMEN_LAMA}}': lama})
     else:
@@ -746,6 +764,8 @@ def lewati_diagram(slug, prd_lama):
     """Alasan melewati diagram sesudah susun, atau '' bila diagram perlu disusun (ulang)."""
     if not (L.baca_teks(slug, 'DATABASE.md').strip() and L.baca_teks(slug, 'FLOWCHART.md').strip()):
         return ''
+    if (L.baca_json(L.folder(slug) / 'proyek.json', {}) or {}).get('diagram_platform', platform_kini(slug)) != platform_kini(slug):
+        return ''  # diagram lama milik platform lain: wajib disusun ulang
     if L.baca_teks(slug, 'PRD.md').strip() == prd_lama:
         return 'PRD tidak berubah'
     if (L.baca_json(L.folder(slug) / 'proyek.json', {}) or {}).get('susun_diagram_ulang') is False:
@@ -958,7 +978,8 @@ def jalankan(DC, env, opus, slug, jenis, p):
         catatan_pm = [str(x) for x in data.get('ringkasan_pm') or []]
         L.ubah_proyek(slug, lambda x: x.update(ringkasan_brief=catatan_pm,
                                                prd_brief_versi=dari,
-                                               susun_diagram_ulang=bool(data.get('diagram_perlu_ulang', True))))
+                                               susun_diagram_ulang=bool(data.get('diagram_perlu_ulang', True)),
+                                               prd_platform=platform_kini(slug)))
         log(f'SELESAI dalam {detik} dtk (setara API ${biaya}). PRD {len(data["prd_md"]):,} karakter, '
             f'DESIGN {len(data["design_md"]):,} karakter.')
         for c in catatan_pm:
@@ -972,7 +993,8 @@ def jalankan(DC, env, opus, slug, jenis, p):
         log(f'SELESAI dalam {detik} dtk (setara API ${biaya}). {blok} diagram Mermaid.')
         for c in data.get('catatan') or []:
             log(f'  • {c}')
-        L.ubah_proyek(slug, lambda x: x.update(catatan_diagram=[str(c) for c in data.get('catatan') or []]))
+        L.ubah_proyek(slug, lambda x: x.update(catatan_diagram=[str(c) for c in data.get('catatan') or []],
+                                               diagram_platform=platform_kini(slug)))
         L.catat(slug, 'Claude', f"menyusun relasi database & flowchart (brief v{L.naik_versi_brief(slug, 'Claude', ['database', 'flowchart'])})")
     else:
         if not L.jalur_laravel(slug):
