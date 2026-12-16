@@ -28,6 +28,9 @@ PROBE = re.compile(r'(?i)(/\.env|/\.git/|/\.svn/|/\.aws/|/\.ssh/|wp-config\.(php
                    r'wp-config\.php~|/phpunit/|eval-stdin\.php|/vendor/.+\.php|/(alfa|wso|c99|r57|b374k|marijuana|leaf)[\w-]*\.php|'
                    r'\.(sql|sql\.gz|bak|tar\.gz|tgz|zip|rar|7z)$|/phpinfo\.php|/info\.php|/adminer[\w.-]*\.php|/debug\.log$|'
                    r'/server-status|/cgi-bin/.+|/_profiler|/actuator/|/\.DS_Store|/config\.json$|/sftp-config\.json|/terminal-xhr\.php|/\.\.;/)')
+# Paket tema/plugin sah untuk update situs klien: (domain, folder pertama path)
+PAKET_SAH = {('api.velocitydeveloper.co', 'storage'), ('api.velocitydeveloper.co', 'tgms'),
+             ('api.velocitydeveloper.id', 'plugins'), ('api.velocitydeveloper.id', 'themes')}
 # Titik masuk PHP normal WordPress (POST 2xx ke sini wajar); guest.vary.php juga di folder plugin yang di-rewrite hide-my-wp (/core/modules/…)
 POST_WAJAR = re.compile(r'(?i)^(/[^?]*)?/(index\.php|wp-login\.php|xmlrpc\.php|wp-cron\.php|wp-comments-post\.php|wp-trackback\.php|'
                         r'wp-signup\.php|wp-activate\.php|wp-admin/.*|(?:.+/)?litespeed-cache/guest\.vary\.php|'
@@ -93,7 +96,8 @@ def _baca_log(sejak):
                 total += 1
                 path = uri.split('?', 1)[0]
                 lolos = kode[0] == '2'
-                if lolos and PROBE.search(path):
+                # Paket tema/plugin sah ApiCo (unduhan update WordPress klien), bukan berkas bocor
+                if lolos and PROBE.search(path) and (domain, path.lstrip('/').partition('/')[0]) not in PAKET_SAH:
                     probe.append((t, domain, ip, metode, uri[:200], kode, agen[:150], ukuran_b))
                 if lolos and metode == 'POST' and path.lower().endswith('.php') and not _post_wajar(path):
                     post_php.append((t, domain, ip, uri[:200], kode, agen[:150]))
