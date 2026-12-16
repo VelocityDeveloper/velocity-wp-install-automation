@@ -135,3 +135,15 @@ poweredbybot
 fokalsbot
 toweyabot
 sourceip-sweep
+# Ditambah 16 Des 2026 (celah harian sanke+shiro, status 200 lolos ke PHP): LastBotCapture ±2.800/hari (lastbot.com, tangkap halaman),
+# MirendilBot ±600. Bravebot (mesin pencari Brave), SirdataBot & peer39_crawler (iklan kontekstual) TIDAK masuk.
+lastbotcapture
+mirendilbot
+# Ditambah 16 Des 2026 malam (audit 21:00, ukur 24 jam sanke+shiro, status 200 lolos ke PHP): KibioBot ±100 (kibio.com.tr),
+# radar-research-bot ±190 (1 IP), GunMarketplaceBot ±100, WellKnownBot ±190 (well-known.dev), domains-crawler ±130 (survei ads.txt).
+# Pembaca feed (GuzzleHttp/8, GroovetimesBot, OverkillBot) & MojeekBot (mesin pencari) TIDAK masuk.
+kibiobot
+radar-research-bot
+gunmarketplacebot
+wellknownbot
+domains-crawler/
