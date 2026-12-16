@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { usePage } from '@inertiajs/vue3';
 import { Button } from '@/components/ui/button';
 import {
     Dialog,
@@ -12,13 +13,15 @@ import {
 /**
  * Tombol "Bantuan Support" di header dashboard (installer Velocity, 25 Nov 2026): info kontak Tim Support.
  * Nomor tetap (Tim Support Velocity), bukan pengaturan admin.
+ * Hanya tampil untuk peran utama (admin/owner) = Gate `manage-app-settings` (14 Des 2026).
  */
 const nomorWa = '6287742295809';
 const nomorTampil = '0877-4229-5809';
+const page = usePage();
 </script>
 
 <template>
-    <Dialog>
+    <Dialog v-if="page.props.site.can_manage">
         <DialogTrigger as-child>
             <Button
                 variant="outline"

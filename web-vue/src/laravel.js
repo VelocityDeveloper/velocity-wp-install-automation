@@ -84,6 +84,11 @@ const PESAN = {
   fitur_tanpa_kriteria: 'Setiap fitur harus punya minimal satu kriteria terima.',
   invalid_jam: 'Jam harus berupa angka.',
   estimasi_belum_dikunci: 'Kunci estimasi dulu.',
+  rangkuman_belum_ada: 'Belum ada rangkuman klien untuk dicocokkan.',
+  rangkuman_belum_dicek: 'Cocokkan dulu rangkuman klien dengan PRD (tombol Cek di atas daftar fitur).',
+  rangkuman_poin_terbuka: 'Masih ada poin rangkuman klien yang belum sesuai di PRD. Perbaiki PRD atau abaikan dengan alasan.',
+  poin_tidak_ada: 'Poin tidak ditemukan; muat ulang halaman.',
+  alasan_poin_wajib: 'Tulis alasan poin ini tidak dikerjakan.',
   folder_exists: 'Nama aplikasi sudah dipakai (folder /home atau project lain).',
   db_root_missing: 'Kredensial root MariaDB installer belum ada.',
   no_port: 'Tidak ada port kosong di rentang 8050–8999.',
@@ -236,3 +241,6 @@ export function tabUrl(nama, bawaan = '', { sendiri = false, boleh = null } = {}
     },
   })
 }
+
+// Nama job yang sedang berjalan (daftar Aplikasi Custom + Beranda)
+export const JOB = { susun: 'Claude menyusun brief', diagram: 'Claude menyusun ERD & flowchart', estimasi: 'Claude menyusun estimasi', cek: 'Claude mengecek rangkuman', install: 'Install berjalan', agen: 'Agen Claude bekerja' }

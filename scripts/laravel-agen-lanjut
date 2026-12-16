@@ -5,19 +5,16 @@ Dipanggil laravel-agen-lanjut.timer (sesudah boot + tiap jam 07–20). Project d
 `menunggu_pagi` / `terputus` / `menunggu_kuota` (kuota Claude habis, dicoba lagi tiap jam) / `jatah_habis`
 (jatah harian project habis — hanya dilanjutkan esok harinya) (atau `jalan` padahal prosesnya sudah mati = mesin mati mendadak), tidak ada proses
 berjalan, sudah terpasang, (`menunggu_review`: fitur fondasi sudah direview atau ada revisi), masih ada fitur antre/revisi, dan tidak ada fitur gagal. Agen yang dihentikan manual
-(`berhenti`) atau gagal TIDAK dilanjutkan otomatis. Mulai lewat API installer_status supaya prosesnya tercatat
-sama seperti tombol di dashboard.
+(`berhenti`) atau gagal TIDAK dilanjutkan otomatis. Mulai lewat L.aksi_agen langsung (pencatatan sama dengan tombol
+dashboard): sejak 14 Okt 2026 API menolak POST ber-"oleh" tanpa akun login dash (401 login_diperlukan).
+Unit service wajib KillMode=process, tanpa itu systemd mematikan agen begitu skrip ini selesai.
 """
-import json
 import sys
-import urllib.request
 from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import laravel_proyek as L  # noqa: E402
-
-API = 'http://127.0.0.1:9121/api/laravel/p/{}/agen'
 
 
 def main():
@@ -46,12 +43,8 @@ def main():
             if ringkas['tahap'] != 'agen' or status not in ('terputus', 'jalan'):
                 continue
             aksi = 'deploy'
-        req = urllib.request.Request(API.format(slug), method='POST',
-                                     data=json.dumps({'oleh': 'Otomatis (mesin nyala)', 'aksi': aksi}).encode(),
-                                     headers={'Content-Type': 'application/json', 'User-Agent': 'laravel-agen-lanjut'})
         try:
-            with urllib.request.urlopen(req, timeout=30) as r:
-                print(slug, aksi, r.read().decode()[:200])
+            print(slug, aksi, L.aksi_agen(slug, {'oleh': 'Otomatis (mesin nyala)', 'aksi': aksi}))
         except Exception as e:  # noqa: BLE001 — satu project gagal tidak menghentikan yang lain
             print(slug, 'gagal dilanjutkan:', e)
     return 0

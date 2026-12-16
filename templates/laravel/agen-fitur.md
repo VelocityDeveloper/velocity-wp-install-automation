@@ -41,9 +41,10 @@ Fitur yang SUDAH selesai sebelumnya (jangan dirusak; boleh dipakai ulang):
 5. Antarmuka berbahasa Indonesia, gaya mengikuti DESIGN.md, rapi di desktop dan HP. Ikuti **Perilaku UI wajib**
    di CLAUDE.md (menu menutup otomatis saat diklik, tombol mode gelap di header kanan atas tanpa menu
    Pengaturan > Tampilan, header dashboard sticky di HP, tombol "Lihat situs" di header dashboard bila app punya
-   situs publik, tombol Simpan
+   situs publik, tombol "Bantuan Support" di header dashboard hanya untuk peran utama (admin/owner), tombol Simpan
    sticky di form panjang, select panjang tidak menabrak, halaman masuk bervariasi (bukan form polos), field konten
-   pakai `RichTextEditor` (textarea hanya untuk teks polos), isi halaman publik diatur lewat `Setting`, tidak ada
+   pakai `RichTextEditor` (textarea hanya untuk teks polos), isi halaman publik diatur lewat `Setting`, app internal (dashboard saja) tanpa register
+   — akun hanya dibuat admin, tidak ada
    yang bisa menghapus akunnya sendiri dan minimal satu super admin selalu tersisa, WhatsApp mengambang dengan logo resmi (label disembunyikan di HP) + tombol kembali ke atas
    di sampingnya di halaman publik). Ikon pakai Lucide (`@lucide/vue`); chart pakai Chart.js (`vue-chartjs`) atau
    ApexCharts (`vue3-apexcharts`) lewat komponen bersama — bukan SVG/CSS buatan sendiri (lihat **Ikon** &
@@ -51,7 +52,7 @@ Fitur yang SUDAH selesai sebelumnya (jangan dirusak; boleh dipakai ulang):
    gambar kelolaan admin memakai **Pustaka media** (spatie/laravel-medialibrary + `Asset`, pola hotel-booking).
    Pengaturan > Aplikasi (nama, deskripsi, logo, favicon; prop `site`) dan footer "Design by Velocity Developer"
    dari installer WAJIB tetap ada dan berfungsi — saat mengganti layout/halaman depan/halaman masuk, pakai lagi
-   `AppLogo`/`AppLogoIcon`, `site.name`, dan `AppFooter`. Saat membuat peran, batasi Gate `manage-app-settings` ke admin.
+   `AppLogo`/`AppLogoIcon`, `site.name`, dan `AppFooter`. Saat membuat peran, batasi Gate `manage-app-settings` ke peran utama (admin/owner).
    Pengaturan aplikasi baru (alamat, kontak, sosmed, warna, sakelar fitur, dll.) WAJIB jadi kunci di model `Setting`
    (`Setting::value`/`Setting::put`, nilai awal di `SettingSeeder`, form di Pengaturan > Aplikasi) — jangan membuat
    tabel/model/kolom pengaturan lain dan jangan menaruhnya di `.env`/`config`.

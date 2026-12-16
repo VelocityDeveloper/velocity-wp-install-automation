@@ -14,7 +14,11 @@ pengulangan antarbagian, tanpa paragraf pengantar/penutup, tanpa contoh panjang.
 Susunan wajib:
 - `# PRD — <judul>` lalu **Ringkasan** (2–3 kalimat: masalah klien & hasil yang diharapkan).
 - `## Tujuan` (maks. 5 poin; terukur bila catatan memberi angka).
-- `## Peran pengguna` — tiap peran 1–2 baris: siapa, apa yang boleh/tidak boleh.
+- `## Peran pengguna` — tiap peran 1–2 baris: siapa, apa yang boleh/tidak boleh. Baris terakhir WAJIB
+  `**Pendaftaran akun:**` = `mandiri` (tamu bisa daftar sendiri; hanya bila catatan memintanya dan app punya
+  situs publik) atau `hanya admin`. App internal (dashboard saja, tanpa halaman untuk tamu) SELALU `hanya admin`:
+  tanpa halaman daftar, dan `## Fitur` wajib memuat fitur kelola pengguna oleh admin (tambah akun + peran +
+  sandi awal, ubah, reset sandi, nonaktifkan).
 - `## Matriks peran × halaman` — SATU tabel Markdown: kolom pertama `Halaman / menu`, lalu satu kolom per peran
   (nama peran persis seperti di bagian Peran pengguna). Isi sel = huruf akses `L` lihat, `T` tambah, `U` ubah,
   `H` hapus (gabungkan, mis. `LTUH`, `L`), atau `–` bila peran itu tidak membuka halaman tersebut. Satu baris per
@@ -48,6 +52,8 @@ Contoh ini hanya acuan FORMAT dan jauh lebih panjang dari yang diminta — janga
 {{CAKUPAN}}
 
 {{DOKUMEN_LAMA}}
+
+{{RANGKUMAN}}
 
 {{KONTEN}}
 

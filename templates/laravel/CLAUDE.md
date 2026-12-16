@@ -89,7 +89,8 @@ di pesan commit.
   unggah favicon; dibagikan ke semua halaman sebagai prop `site` (`name`, `description`, `logo_url`, `favicon_url`,
   `can_manage`). Tanpa unggahan dipakai logo & favicon contoh (`public/images/logo-contoh.png`, `public/favicon.ico`).
   Logo/nama aplikasi di mana pun ambil dari `site` (`AppLogo`/`AppLogoIcon`), bukan teks/ikon ditulis tangan.
-  Hak kelola = Gate `manage-app-settings` (`AppSettingServiceProvider`): sesudah peran dibuat, pastikan hanya admin.
+  Hak kelola = Gate `manage-app-settings` (`AppSettingServiceProvider`): sesudah peran dibuat, pastikan hanya
+  peran utama (admin/owner).
   Pengaturan tambahan dari PRD (mis. alamat, kontak, warna) ditambahkan ke halaman & model yang sama.
 - **Sitemap & Google Search Console (wajib, dari installer — jangan dihapus)**: `/sitemap.xml` dan `/robots.txt`
   (`SitemapController`) dibentuk otomatis dari rute GET publik tanpa parameter (rute ber-middleware `auth`/`guest`/
@@ -126,6 +127,8 @@ di pesan commit.
     `BantuanSupportButton.vue` (dipasang installer): dialog "Jika perlu bantuan, silakan menghubungi Tim Support
     kami" + nomor Tim Support 0877-4229-5809 (wa.me/6287742295809). Tombol header berikon logo WhatsApp (SVG inline, bukan ikon lucide) + label "Bantuan Support";
     tombol "Chat WhatsApp" di dialog juga berlogo WhatsApp. Jangan dibuang, diganti ikon lain, atau diganti nomor klien.
+    HANYA tampil untuk peran utama (admin/owner) lewat `site.can_manage` (Gate `manage-app-settings`); peran lain
+    dan tamu tidak melihatnya. Jangan dipasang di header halaman publik.
   - *Tombol Simpan sticky*: form panjang (Pengaturan dan form ber-field banyak) memakai bar aksi yang menempel
     di bawah layar (`sticky bottom-0`, latar kartu, garis atas tipis) berisi Simpan (+ Batal bila ada),
     sehingga tidak perlu menggulir ke bawah untuk menyimpan. Buat sekali sebagai komponen bersama, pakai ulang.
@@ -155,6 +158,13 @@ di pesan commit.
     super admin terakhir tidak bisa dihapus/dinonaktifkan/diturunkan perannya oleh siapa pun (cek di server
     + tombol disembunyikan, ada tesnya). Bila PRD meminta pengguna non-admin boleh menghapus akun, buka lewat
     kunci `Setting` `allow_self_delete` (bawaan `'0'`), tetap tidak berlaku untuk super admin terakhir.
+  - *App internal = tanpa pendaftaran mandiri*: bila app hanya aplikasi internal (dashboard saja, tanpa
+    situs publik untuk tamu; halaman depan langsung ke login), fitur register WAJIB dimatikan: buang
+    `Features::registration()` dari `config/fortify.php`, buang tautan "Daftar" di halaman login/depan, dan
+    ganti `tests/Feature/Auth/RegistrationTest.php` dengan tes bahwa GET/POST `/register` = 404 dan tidak ada
+    user baru. Akun hanya dibuat oleh admin (peran utama) lewat menu Pengguna: tambah akun (nama, email, peran,
+    sandi awal), ubah, reset sandi, nonaktifkan — dicek di server dengan Gate/policy peran utama, ada tesnya.
+    App dengan situs publik yang PRD-nya meminta pendaftaran mandiri tetap memakai register.
   - *WhatsApp mengambang*: halaman publik punya tombol WhatsApp mengambang di kanan bawah (nomor & pesan awal
     dari `Setting`, mis. `whatsapp_number`/`whatsapp_message`, tautan `https://wa.me/<62…>?text=…` tab baru).
     Di desktop berbentuk pil ikon + label (mis. "Chat WhatsApp"); di HP (<640px) label disembunyikan, tinggal

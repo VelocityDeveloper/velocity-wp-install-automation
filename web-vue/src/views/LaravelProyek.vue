@@ -65,7 +65,7 @@ const lamaJob = computed(() => {
 })
 
 const tabAktif = computed(() => (KOMPONEN[pilihan.value] && pilihan.value) || (d.value?.tahap === 'selesai' ? 'review' : d.value?.tahap) || 'brief')
-const JOB = { saran: 'Claude sedang membandingkan platform (WordPress / Laravel+Vue / lainnya)', susun: 'Claude sedang menyusun DESIGN.md + PRD, lalu relasi database & flowchart', diagram: 'Claude sedang menyusun relasi database & flowchart', estimasi: 'Claude sedang memecah fitur & estimasi', contoh: 'Claude sedang membuat contoh tampilan untuk klien', rangkuman: 'Claude sedang menyusun Rangkuman Website Konsep', install: 'Install berjalan', agen: 'Agen Claude sedang bekerja' }
+const JOB = { saran: 'Claude sedang membandingkan platform (WordPress / Laravel+Vue / lainnya)', susun: 'Claude sedang menyusun DESIGN.md + PRD, lalu relasi database & flowchart', diagram: 'Claude sedang menyusun relasi database & flowchart', estimasi: 'Claude sedang memecah fitur & estimasi', cek: 'Claude sedang mencocokkan rangkuman klien dengan PRD', contoh: 'Claude sedang membuat contoh tampilan untuk klien', rangkuman: 'Claude sedang menyusun Rangkuman Website Konsep', install: 'Install berjalan', agen: 'Agen Claude sedang bekerja' }
 // Platform bukan Laravel + Vue (7 Okt): Install/Agen/Review khusus Laravel → diganti satu langkah penutup yang mengarah
 // ke tempat situs dibangun (WordPress → Installer WordPress; lainnya → dikerjakan di luar installer)
 const LANGKAH_LUAR = {

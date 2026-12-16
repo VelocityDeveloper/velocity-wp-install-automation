@@ -7,6 +7,7 @@ import { aksi, pesanGalat, namaSaya, jam, hariJam, JAM_SEHARI, jadwal, jalurLara
 import { konfirmasi } from '../../konfirmasi.js'
 import { tanggalWaktu } from '../../api.js'
 import VersiBrief from './VersiBrief.vue'
+import CekRangkuman from './CekRangkuman.vue'
 
 const props = defineProps({ d: { type: Object, required: true } })
 const emit = defineEmits(['ubah'])
@@ -86,8 +87,10 @@ async function pecah() {
   if (props.d.fitur.length && !(await konfirmasi({ judul: 'Pecah ulang dari PRD?', kelas: 'waspada', tombol: 'Pecah ulang', teks: 'Daftar fitur sekarang diganti hasil baru dari Claude (versi lama disimpan sebagai cadangan .bak di server).' }))) return
   lakukan(() => aksi(props.d.slug, 'estimasi'), 'Claude mulai memecah PRD (2–5 menit).')
 }
+// PRD yang dilengkapi sesudah fitur dipecah tidak ikut dikerjakan agen sampai fitur dipecah ulang
+const usang = computed(() => props.d.brief?.keluaran?.estimasi?.usang || [])
 async function kunci() {
-  if (!(await konfirmasi({ judul: 'Kunci estimasi?', tombol: 'Kunci', teks: `${fitur.value.length} fitur + ${tambahan.value.length} pekerjaan lain · ${jalurLaravel.value ? `agen ${jam(total.value.agen)} mesin · ` : ''}webmaster ${hariJam(total.value.wm)} · fitur selesai hari ke-${rencana.value.hariFitur}, serah terima hari kerja ke-${rencana.value.hariSelesai}. Sesudah dikunci, DESIGN.md, PRD, dan fitur tidak bisa diubah kecuali kunci dibuka lagi (sebelum install).` }))) return
+  if (!(await konfirmasi({ judul: 'Kunci estimasi?', tombol: 'Kunci', kelas: usang.value.length ? 'waspada' : undefined, teks: `${usang.value.length ? `PERHATIAN: ${usang.value.join(', ')} berubah sesudah fitur dipecah, jadi perubahannya belum tentu masuk daftar fitur. ` : ''}${fitur.value.length} fitur + ${tambahan.value.length} pekerjaan lain · ${jalurLaravel.value ? `agen ${jam(total.value.agen)} mesin · ` : ''}webmaster ${hariJam(total.value.wm)} · fitur selesai hari ke-${rencana.value.hariFitur}, serah terima hari kerja ke-${rencana.value.hariSelesai}. Sesudah dikunci, DESIGN.md, PRD, dan fitur tidak bisa diubah kecuali kunci dibuka lagi (sebelum install).` }))) return
   lakukan(async () => { await kirimFitur(); await aksi(props.d.slug, 'kunci') }, jalurLaravel.value ? 'Estimasi dikunci. Lanjut ke tab Install.' : 'Estimasi dikunci.')
 }
 const buka = () => lakukan(() => aksi(props.d.slug, 'kunci', { buka: true }), 'Kunci dibuka.')
@@ -126,6 +129,7 @@ const buka = () => lakukan(() => aksi(props.d.slug, 'kunci', { buka: true }), 'K
         Estimasi ini rata-rata <b>{{ Math.round(rataEstMenit) }} menit</b> per fitur<template v-if="terlaluBesar"> — ±{{ Math.round(rataEstMenit / kal.menit_median) }}× lebih lama dari kenyataan, jadwal serah terima ikut molor</template>.</span>
       <button v-if="terlaluBesar && !dikunci && kal.rasio" type="button" class="tombol waspada kecil" @click="sesuaikan">Sesuaikan jam agen dengan data nyata</button>
     </div>
+    <CekRangkuman v-if="!memecah" :d="d" @ubah="emit('ubah')" />
     <div v-if="fitur.length && !memecah && cak?.kurang?.length" class="cakupan" role="alert">
       <b>{{ cak.kurang.length }} dari {{ cak.sel }} akses di Matriks peran × halaman (PRD) belum masuk fitur mana pun</b>
       <p class="redup">Celah seperti ini yang dulu berakhir jadi revisi "halaman … belum ada". Tambahkan ke kolom Halaman fitur yang cocok (atau buat fitur baru), lalu Simpan. Dihitung dari fitur yang sudah disimpan.</p>

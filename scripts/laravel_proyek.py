@@ -17,6 +17,7 @@ Dipakai services/installer_status.py (handle()) dan skrip laravel-brief / larave
 Semua berkas per project di PROYEK/<slug>/; tulis lewat simpan_json() dengan kunci per project.
 """
 import fcntl
+import hashlib
 import json
 import os
 import re
@@ -395,8 +396,9 @@ def catat(slug, oleh, aksi):
 # (saran, rangkuman, contoh, estimasi) mencatat versi bahannya; bila bagian yang dibacanya berubah sesudah itu → usang.
 BAGIAN_BRIEF = {'catatan': 'catatan', 'dokumen': 'dokumen klien', 'prd': 'PRD.md', 'design': 'DESIGN.md',
                 'database': 'relasi database', 'flowchart': 'flowchart', 'konten': 'kebutuhan konten',
-                'referensi': 'referensi desain'}
+                'referensi': 'referensi desain', 'rangkuman': 'rangkuman klien'}
 BAHAN_KELUARAN = {'saran': ('catatan', 'dokumen'), 'rangkuman': ('catatan', 'dokumen', 'konten'),
+                  'prd': ('catatan', 'dokumen', 'konten', 'rangkuman'),
                   'contoh': ('catatan', 'dokumen', 'prd', 'design', 'referensi'), 'estimasi': ('prd', 'design', 'database', 'konten')}
 
 # Kebutuhan konten halaman publik (permintaan user 2026-10-01, dari fastcek: hero/FAQ/cara order tertulis di kode,
@@ -435,17 +437,99 @@ def info_versi_brief(slug, p):
     kel = {'saran': (baca_json(folder(slug) / 'saran.json', None) or {}).get('brief_versi'),
            'rangkuman': (baca_json(folder(slug) / 'rangkuman.json', None) or {}).get('brief_versi'),
            'contoh': (baca_json(folder(slug) / 'contoh.json', None) or {}).get('brief_versi'),
-           'estimasi': p.get('estimasi_brief_versi')}
+           'prd': p.get('prd_brief_versi'), 'estimasi': p.get('estimasi_brief_versi')}
+    cek = info_cek(slug, p)
     keluaran = {}
     for k, dari in kel.items():
         if dari is None:
             continue
         berubah = sorted({b for r in riwayat if r['versi'] > dari for b in r['bagian'] if b in BAHAN_KELUARAN[k]},
                          key=list(BAGIAN_BRIEF).index)
+        if k == 'prd' and 'rangkuman' in berubah and cek and not cek['basi'] and not cek['terbuka']:
+            berubah.remove('rangkuman')  # rangkuman lebih baru, tetapi semua poinnya sudah dicek masuk PRD
         keluaran[k] = {'dari': dari, 'usang': [BAGIAN_BRIEF[b] for b in berubah]}
     return {'versi': versi_brief(p), 'riwayat': [{**r, 'bagian': [BAGIAN_BRIEF.get(b, b) for b in r['bagian']]}
                                                  for r in riwayat[-30:][::-1]],
             'keluaran': keluaran}
+
+
+# --- Cek rangkuman klien -> PRD (12 Des 2026) ------------------------------------
+# PRD & rangkuman (yang disetujui klien) sama-sama disusun dari catatan, jadi poin rangkuman bisa hilang di PRD dan baru
+# ketahuan sebagai revisi sesudah agen selesai. `laravel-brief <id> cek` menilai tiap poin; estimasi tidak bisa dikunci
+# selama masih ada poin terbuka. Poin yang sengaja tidak dikerjakan ditandai PM dengan alasan (proyek.json rangkuman_abaikan).
+RANGKUMAN_RE = re.compile(r'rangkum|konsep', re.I)
+
+
+def poin_rangkuman(slug):
+    """-> {'sumber', 'unggahan': bool, 'poin': [teks]} rangkuman klien terbaru, atau None.
+    Sumber = dokumen unggahan PM bernama rangkuman/konsep, atau rangkuman.json susunan Claude: yang lebih baru."""
+    unggahan = [x for x in daftar_dok(slug) if x.get('jenis') == 'teks' and RANGKUMAN_RE.search(x['nama'])]
+    dok = max(unggahan, key=lambda x: x.get('waktu') or 0, default=None)
+    r = info_rangkuman(slug)
+    if dok and (not r or (dok.get('waktu') or 0) >= (r.get('waktu') or 0)):
+        sumber = dok['nama']
+        baris = _baca_path(folder_dok(slug) / '.teks' / f"{dok['nama']}.txt").splitlines()
+    elif r:
+        dok, sumber, baris = None, r['nama_berkas'], []
+        # Desain & warna tidak ikut: dinilai lewat ACC contoh tampilan, bukan PRD.
+        # Isi tiap bagian bisa berupa teks atau kelompok {subjudul, poin} (rangkuman suntingan tim mencampur keduanya)
+        for k in ('peran', 'fungsi', 'menu', 'tambahan_fitur', 'batasan'):
+            for g in r.get(k) or []:
+                baris += [f"{g.get('subjudul') or ''} {x}" for x in g.get('poin') or []] if isinstance(g, dict) else [g]
+    else:
+        return None
+    poin = list(dict.fromkeys(t for t in (' '.join(str(b).split()).lstrip('-•– ') for b in baris) if len(t) > 3))
+    return {'sumber': sumber, 'unggahan': bool(dok), 'poin': poin} if poin else None
+
+
+def _baca_path(path):
+    try:
+        return path.read_text(errors='replace')
+    except OSError:
+        return ''
+
+
+def sidik_cek(slug, r):
+    return hashlib.md5('\0'.join([*r['poin'], baca_teks(slug, 'PRD.md').strip()]).encode()).hexdigest()
+
+
+def info_cek(slug, p=None):
+    """None bila belum ada rangkuman/PRD. `basi` = belum dicek atau PRD/rangkuman berubah sesudah dicek;
+    `terbuka` = jumlah poin bermasalah yang belum diabaikan PM."""
+    r = poin_rangkuman(slug)
+    if not r or not baca_teks(slug, 'PRD.md').strip():
+        return None
+    p = p if p is not None else baca_json(folder(slug) / 'proyek.json', {})
+    c = baca_json(folder(slug) / 'cek-rangkuman.json', None) or {}
+    abaikan = p.get('rangkuman_abaikan') or {}
+    masalah = [{**m, 'abaikan': abaikan.get(m['poin'])} for m in c.get('masalah') or [] if m['poin'] in r['poin']]
+    return {'sumber': r['sumber'], 'jumlah': len(r['poin']), 'waktu': c.get('waktu'),
+            'basi': c.get('sidik') != sidik_cek(slug, r), 'masalah': masalah,
+            'terbuka': sum(1 for m in masalah if not m['abaikan'])}
+
+
+def abaikan_rangkuman(slug, payload):
+    """PM menandai poin rangkuman yang sengaja tidak masuk PRD (alasan wajib), atau membatalkannya (`batal`)."""
+    oleh = _teks(payload, 'oleh', True)
+    poin = str(payload.get('poin') or '')
+    cek = info_cek(slug)
+    if not cek or not any(m['poin'] == poin for m in cek['masalah']):
+        raise ValueError('poin_tidak_ada')
+    alasan = str(payload.get('alasan') or '').strip()[:300]
+    batal = bool(payload.get('batal'))
+    if not batal and not alasan:
+        raise ValueError('alasan_poin_wajib')
+
+    def ubah(p):
+        a = p.setdefault('rangkuman_abaikan', {})
+        if batal:
+            a.pop(poin, None)
+        else:
+            a[poin] = {'alasan': alasan, 'oleh': oleh, 'waktu': sekarang()}
+    ubah_proyek(slug, ubah)
+    catat(slug, oleh, ('membatalkan pengabaian poin rangkuman: ' if batal else 'mengabaikan poin rangkuman: ') + poin[:80]
+          + ('' if batal else f' — {alasan}'))
+    return {'terbuka': info_cek(slug)['terbuka']}
 
 
 # --- Proses latar ---------------------------------------------------------
@@ -540,17 +624,26 @@ def ringkas(slug):
 # Total token Claude per project di daftar /installer/laravel (permintaan user 2026-10-01).
 # laravel-brief & laravel-agen mencatat ke usage.jsonl dengan domain = slug project.
 _cache_token = {}
+# Tanpa kunci, puluhan permintaan membaca usage.jsonl (29 MB) bersamaan: 14 Des 2026 RAM 13 GB dan semua /api/installer 504.
+_kunci_token = threading.Lock()
 
 
 RE_RUN_FITUR = re.compile(r'-(F\d+)$')  # run agen: laravel-agen-<slug>-F12
 
 
 def token_proyek(slug):
-    """{'total', 'panggilan', 'biaya_usd', 'brief', 'agen'} atau None bila belum ada pemakaian."""
+    """{'total', 'panggilan', 'biaya_usd', 'brief', 'agen'} atau None bila belum ada pemakaian. Segar tiap 30 detik."""
+    with _kunci_token:
+        if time.time() - _cache_token.get('dibaca', 0) >= 30:
+            _baca_token()
+        return _cache_token.get('data', {}).get(slug)
+
+
+def _baca_token():
     try:
         st = AI_USAGE.stat()
     except OSError:
-        return None
+        return
     kunci = (st.st_mtime_ns, st.st_size)
     if _cache_token.get('kunci') != kunci:
         per, fitur = {}, {}
@@ -580,7 +673,7 @@ def token_proyek(slug):
                 f['biaya_usd'] = round(f['biaya_usd'], 2)
         _cache_token.clear()
         _cache_token.update(kunci=kunci, data=per, fitur=fitur)
-    return _cache_token['data'].get(slug)
+    _cache_token['dibaca'] = time.time()
 
 
 def token_fitur(slug):
@@ -663,6 +756,7 @@ def detail(slug):
         'brief': info_versi_brief(slug, p),
         'kalibrasi': kalibrasi_agen(),
         'cakupan': cek_cakupan(baca_teks(slug, 'PRD.md'), baca_json(folder(slug) / 'fitur.json', []) or []),
+        'cek_rangkuman': info_cek(slug, p),
     }
 
 
@@ -1145,6 +1239,11 @@ def kunci_estimasi(slug, payload):
         raise ValueError('fitur_kosong')
     if not baca_teks(slug, 'PRD.md').strip() or not baca_teks(slug, 'DESIGN.md').strip():
         raise ValueError('dokumen_kosong')
+    cek = info_cek(slug)
+    if cek and cek['basi']:
+        raise ValueError('rangkuman_belum_dicek')
+    if cek and cek['terbuka']:
+        raise ValueError('rangkuman_poin_terbuka')
     k = {'oleh': oleh, 'waktu': sekarang()}
     ubah_proyek(slug, lambda p: p.update(estimasi_kunci=k))
     catat(slug, oleh, 'mengunci estimasi')
@@ -1165,7 +1264,7 @@ def mulai_brief(slug, payload, jenis):
     oleh = _teks(payload, 'oleh', True)
     p = baca_json(folder(slug) / 'proyek.json', {})
     # Rangkuman & contoh tampilan hanya membaca bahan (tidak mengubah spesifikasi): tetap boleh sesudah estimasi dikunci
-    if p.get('estimasi_kunci') and jenis not in ('rangkuman', 'contoh'):
+    if p.get('estimasi_kunci') and jenis not in ('rangkuman', 'contoh', 'cek'):
         raise ValueError('sudah_dikunci')
     env = None
     if jenis == 'contoh':
@@ -1189,8 +1288,10 @@ def mulai_brief(slug, payload, jenis):
     if jenis == 'susun' and not baca_teks(slug, 'PRD.md').strip() and not jalur_platform(slug):
         # Project baru: platform dipilih dulu dari saran; PRD & DESIGN.md bisa untuk platform apa pun
         raise ValueError('platform_belum_dipilih')
-    if jenis in ('estimasi', 'diagram') and not baca_teks(slug, 'PRD.md').strip():
+    if jenis in ('estimasi', 'diagram', 'cek') and not baca_teks(slug, 'PRD.md').strip():
         raise ValueError('prd_kosong')
+    if jenis == 'cek' and not poin_rangkuman(slug):
+        raise ValueError('rangkuman_belum_ada')
     pid, err = jalankan(slug, jenis, [str(BRIEF), slug, jenis], env_tambahan=env)
     if err:
         raise ValueError(err)
@@ -1202,6 +1303,7 @@ def mulai_brief(slug, payload, jenis):
                                            'diagram': 'menyusun relasi database & flowchart dari PRD',
                                            'estimasi': 'memecah fitur & estimasi',
                                            'rangkuman': 'menyusun Rangkuman Website Konsep (Word)',
+                                           'cek': 'mencocokkan rangkuman klien dengan PRD',
                                            'contoh': 'membuat contoh tampilan untuk klien'}[jenis])
     return {'pid': pid}
 
@@ -1931,10 +2033,11 @@ AKSI_POST = {
     'diagram': lambda s, b: mulai_brief(s, b, 'diagram'), 'saran': lambda s, b: mulai_brief(s, b, 'saran'),
     'pilih_platform': pilih_platform, 'hapus_dokumen': hapus_dok, 'tanya': tandai_pertanyaan,
     'rangkuman': lambda s, b: mulai_brief(s, b, 'rangkuman'),
+    'cek': lambda s, b: mulai_brief(s, b, 'cek'), 'abaikan_rangkuman': abaikan_rangkuman,
     'contoh': lambda s, b: mulai_brief(s, b, 'contoh'), 'terbitkan_contoh': aksi_terbitkan_contoh,
     'acc_desain': acc_desain, 'catatan_tim': ubah_catatan_tim, 'crm': ubah_crm,
 }
-KODE_GALAT = {'server_tidak_dikenal': 404, 'server_selalu_nyala': 409, 'systemctl_gagal': 500, 'sedang_berjalan': 409, 'slug_dipakai': 409, 'folder_exists': 409, 'sudah_diinstall': 409,
+KODE_GALAT = {'rangkuman_belum_dicek': 409, 'rangkuman_poin_terbuka': 409, 'server_tidak_dikenal': 404, 'server_selalu_nyala': 409, 'systemctl_gagal': 500, 'sedang_berjalan': 409, 'slug_dipakai': 409, 'folder_exists': 409, 'sudah_diinstall': 409,
               'sudah_dikunci': 409, 'proyek_nonaktif': 409, 'alasan_wajib': 400, 'konfirmasi_salah': 400, 'url_tidak_sah': 400, 'preview_belum_diatur': 503, 'payload_too_large': 413, 'crm_dipakai': 409, 'crm_tidak_ada': 404, 'crm_gagal': 502, 'db_root_missing': 503, 'no_port': 503, 'tidak_ada': 404}
 
 
@@ -1952,7 +2055,7 @@ def handle(metode, path, query, payload):
                 q = parse_qs(query)
                 if 'log' in q:
                     jenis = q['log'][0]
-                    if jenis not in ('saran', 'susun', 'diagram', 'estimasi', 'rangkuman', 'contoh', 'install', 'agen'):
+                    if jenis not in ('saran', 'susun', 'diagram', 'estimasi', 'rangkuman', 'cek', 'contoh', 'install', 'agen'):
                         raise ValueError('invalid_log')
                     return 200, {'log': log(bagian[1], jenis), 'job': pekerjaan(bagian[1])}
                 if 'ringan' in q:

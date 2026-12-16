@@ -6,8 +6,10 @@
   laravel-brief <project-NNN> contoh    bahan + DESIGN/PRD -> contoh/index.html (+ dashboard.html bila Laravel), terbit ke velocity.ai.id
   laravel-brief <project-NNN> susun     catatan.md + dokumen/ -> DESIGN.md + PRD.md (draf untuk disunting PM)
   laravel-brief <project-NNN> diagram   PRD.md -> DATABASE.md (ERD Mermaid) + FLOWCHART.md (alur proses Mermaid)
+  laravel-brief <project-NNN> cek       rangkuman klien + PRD.md -> cek-rangkuman.json (poin rangkuman yang hilang/bertentangan di PRD)
   laravel-brief <project-NNN> estimasi  PRD.md + DESIGN.md + DATABASE.md -> fitur.json (fitur, kriteria terima, jam internal)
 Mode susun otomatis lanjut ke diagram (dua panggilan: keluaran satu panggilan tetap wajar panjangnya).
+Mode susun & rangkuman juga otomatis lanjut ke cek bila PRD dan rangkuman klien sudah ada.
 
 Dijalankan dashboard lewat scripts/laravel_proyek.py (log: <proyek>/log-<jenis>.log). Versi sebelumnya
 disimpan sebagai <berkas>.<waktu>.bak supaya suntingan PM tidak hilang. Model = Opus terbaru
@@ -85,6 +87,17 @@ SKEMA = {
                        'properties': {'pembuka': {'type': 'string'}, 'poin': {'type': 'array', 'items': {'type': 'string'}}}},
             **{k: {'type': 'array', 'items': {'type': 'string'}}
                for k in ('tambahan_fitur', 'warna', 'batasan', 'catatan_teknis', 'belum_jelas')},
+        },
+    },
+    'cek': {
+        'type': 'object', 'required': ['ada', 'bukan_poin', 'masalah'],
+        'properties': {
+            'ada': {'type': 'array', 'items': {'type': 'integer'}},
+            'bukan_poin': {'type': 'array', 'items': {'type': 'integer'}},
+            'masalah': {'type': 'array', 'items': {
+                'type': 'object', 'required': ['no', 'status', 'catatan'],
+                'properties': {'no': {'type': 'integer'}, 'status': {'type': 'string', 'enum': ['hilang', 'bertentangan']},
+                               'catatan': {'type': 'string'}}}},
         },
     },
     'contoh': {
@@ -378,6 +391,35 @@ def teks_konten(p):
             'mengubah teks/halaman sendiri, tulis di Pertanyaan terbuka (statis / konten bersekat / page builder).')
 
 
+def teks_rangkuman(slug, p):
+    """Rangkuman klien untuk prompt susun PRD + poin yang menurut cek terakhir belum masuk PRD."""
+    r = L.poin_rangkuman(slug)
+    if not r:
+        return ''
+    info = L.info_versi_brief(slug, p)['keluaran'].get('rangkuman') or {}
+    blok = ['## Rangkuman klien (WAJIB masuk PRD)', '',
+            f'"{r["sumber"]}" adalah rangkuman yang dikirim ke klien untuk disetujui. SETIAP poin kebutuhannya wajib muncul di '
+            'PRD sebagai deskripsi atau kriteria terima fitur, dengan detail, angka, dan nama persis. Menaruhnya hanya di '
+            'Pertanyaan terbuka atau Di luar cakupan = belum masuk. Jangan membuang poin demi batas panjang; bila perlu '
+            'PRD boleh melewati batas itu.']
+    if not r['unggahan'] and info.get('usang'):
+        blok.append('Catatan/dokumen klien berubah sesudah rangkuman ini dibuat: bila bertentangan ikuti catatan yang lebih '
+                    'baru dan sebutkan di `ringkasan_pm`.')
+    else:
+        blok.append('Bila bertentangan dengan catatan diskusi, ikuti rangkuman dan sebutkan di `ringkasan_pm`.')
+    if not r['unggahan']:  # dokumen unggahan sudah ada utuh di <dokumen_klien>
+        blok += ['', '<rangkuman_klien>', *(f'- {x}' for x in r['poin']), '</rangkuman_klien>']
+    terbuka = [m for m in (L.info_cek(slug, p) or {}).get('masalah') or [] if not m['abaikan']]
+    if terbuka:
+        blok += ['', 'Pengecekan terakhir menemukan poin berikut belum sesuai di PRD. Perbaiki semuanya:',
+                 *(f"- [{m['status']}] {m['poin']} ({m['catatan']})" for m in terbuka)]
+    abaikan = p.get('rangkuman_abaikan') or {}
+    if abaikan:
+        blok += ['', 'Poin berikut sengaja TIDAK dikerjakan menurut PM; jangan dimasukkan sebagai fitur:',
+                 *(f"- {k} ({v['alasan']})" for k, v in abaikan.items())]
+    return '\n'.join(blok)
+
+
 def prompt_untuk(slug, jenis, p):
     t = (TEMPLATE / f'brief-{jenis}.md').read_text()
     if jenis == 'diagram':
@@ -429,6 +471,9 @@ def prompt_untuk(slug, jenis, p):
             '{{ASET}}': '\n'.join(f'  - `{tujuan}` = dokumen klien "{asal}"' for asal, tujuan in aset)
                         or '  - (tidak ada gambar klien; pakai logo teks/SVG buatan sendiri)',
         })
+    elif jenis == 'cek':
+        ganti.update({'{{PRD}}': L.baca_teks(slug, 'PRD.md'),
+                      '{{POIN}}': '\n'.join(f'{i}. {x}' for i, x in enumerate(L.poin_rangkuman(slug)['poin'], 1))})
     elif jenis == 'susun':
         lama_prd, lama_design = L.baca_teks(slug, 'PRD.md').strip(), L.baca_teks(slug, 'DESIGN.md').strip()
         lama = ''
@@ -437,6 +482,7 @@ def prompt_untuk(slug, jenis, p):
                     'bagian yang berubah karena catatan baru.\n\n'
                     f'<prd_lama>\n{lama_prd}\n</prd_lama>\n\n<design_lama>\n{lama_design}\n</design_lama>')
         ganti.update({'{{CATATAN}}': catatan, '{{DOKUMEN_LAMA}}': lama, '{{PLATFORM}}': platform_susun(slug),
+                      '{{RANGKUMAN}}': teks_rangkuman(slug, p),
                       '{{CONTOH_DESIGN}}': (TEMPLATE / 'contoh-DESIGN.md').read_text()})
     elif jenis == 'diagram':
         lama_db, lama_flow = L.baca_teks(slug, 'DATABASE.md').strip(), L.baca_teks(slug, 'FLOWCHART.md').strip()
@@ -688,6 +734,11 @@ def main():
             L.catat(slug, 'Claude', f'melewati penyusunan ulang diagram ({alasan})')
         else:
             kode = jalankan(DC, env, opus, slug, 'diagram', p)
+    if jenis in ('susun', 'rangkuman') and L.info_cek(slug):
+        p = L.baca_json(L.folder(slug) / 'proyek.json', {})
+        if not p.get('estimasi_kunci'):
+            log('')
+            jalankan(DC, env, opus, slug, 'cek', p)  # gagal cek tidak menggagalkan dokumen yang sudah jadi
     return kode
 
 
@@ -789,7 +840,30 @@ JUDUL_KERJA = {'rangkuman': 'merangkum kebutuhan klien jadi Rangkuman Website Ko
                'saran': 'membandingkan platform (WordPress / Laravel+Vue / lainnya) dari catatan diskusi',
                'susun': 'menyusun DESIGN.md + PRD.md dari catatan diskusi',
                'diagram': 'menyusun relasi database (ERD) + flowchart dari PRD',
+               'cek': 'mencocokkan rangkuman klien dengan PRD',
                'estimasi': 'memecah PRD jadi fitur + estimasi'}
+
+
+def simpan_cek(slug, data, bahan, sidik_cek, sidik, detik, biaya):
+    """Setiap poin harus dinilai: nomor yang dilewati Claude ikut dianggap bermasalah, bukan diam-diam lolos."""
+    poin = bahan['poin']
+    masalah, dinilai = [], set(data['ada']) | set(data['bukan_poin'])
+    for m in data['masalah']:
+        if 1 <= m['no'] <= len(poin):
+            dinilai.add(m['no'])
+            masalah.append({'poin': poin[m['no'] - 1], 'status': m['status'], 'catatan': str(m['catatan'])[:500]})
+    lewat = [i for i in range(1, len(poin) + 1) if i not in dinilai]
+    masalah += [{'poin': poin[i - 1], 'status': 'belum_dinilai', 'catatan': 'Terlewat dinilai Claude; klik Cek ulang.'}
+                for i in lewat]
+    L.tulis_json(L.folder(slug) / 'cek-rangkuman.json',
+                 {'waktu': L.sekarang(), 'sumber': bahan['sumber'], 'sidik': sidik_cek, 'masalah': masalah})
+    log(f"SELESAI dalam {detik} dtk (setara API ${biaya}). {len(poin)} baris rangkuman dicek, {len(masalah)} perlu ditindak.")
+    for m in masalah:
+        log(f"  ! [{m['status']}] {m['poin'][:160]} — {m['catatan']}")
+    L.catat(slug, 'Claude', f'mencocokkan rangkuman klien dengan PRD: {len(masalah)} poin perlu ditindak')
+    if not lewat:  # ada yang terlewat -> cek berikutnya tetap menjalankan Claude walau bahannya sama
+        L.ubah_proyek(slug, lambda x: x.setdefault('brief_md5', {}).__setitem__('cek', sidik))
+    return 0
 
 
 def jalankan(DC, env, opus, slug, jenis, p):
@@ -797,9 +871,12 @@ def jalankan(DC, env, opus, slug, jenis, p):
     dari = L.versi_brief(L.baca_json(L.folder(slug) / 'proyek.json', {}))
     prompt = prompt_untuk(slug, jenis, p)
     log(f'Bahan: brief v{dari}.')
+    # Sidik bahan cek dibaca sebelum Claude jalan: PRD yang disunting PM selama proses membuat hasilnya basi
+    bahan_cek = L.poin_rangkuman(slug) if jenis == 'cek' else None
+    sidik_cek = L.sidik_cek(slug, bahan_cek) if bahan_cek else ''
     if jenis == 'contoh':
         return buat_contoh(DC, env, opus, slug, p, prompt, dari)
-    if jenis in ('saran', 'rangkuman', 'diagram'):  # rangkum/bandingkan/ERD cukup Sonnet (10 Nov 2026)
+    if jenis in ('saran', 'rangkuman', 'diagram', 'cek'):  # rangkum/bandingkan/ERD cukup Sonnet (10 Nov 2026)
         opus = 'claude-sonnet-5-5'
         env = {k: v for k, v in env.items() if k not in ('ANTHROPIC_DEFAULT_HAIKU_MODEL', 'ANTHROPIC_DEFAULT_SONNET_MODEL',
                                                      'ANTHROPIC_SMALL_FAST_MODEL')}
@@ -809,7 +886,7 @@ def jalankan(DC, env, opus, slug, jenis, p):
     stat = sorted((x.name, x.stat().st_size, int(x.stat().st_mtime)) for x in dok.iterdir() if x.is_file()) if dok.is_dir() else []
     sidik = hashlib.md5(f'{jenis}\0{opus}\0{prompt}\0{stat}'.encode()).hexdigest()
     keluaran = {'saran': 'saran.json', 'rangkuman': 'rangkuman.json', 'susun': 'PRD.md', 'diagram': 'DATABASE.md',
-                'estimasi': 'fitur.json'}.get(jenis)
+                'cek': 'cek-rangkuman.json', 'estimasi': 'fitur.json'}.get(jenis)
     if (os.environ.get('BRIEF_PAKSA') != '1' and keluaran and (L.folder(slug) / keluaran).is_file()
             and (p.get('brief_md5') or {}).get(jenis) == sidik):
         log(f'{JUDUL_KERJA[jenis]}: bahan sama persis dengan run sebelumnya, Claude tidak dijalankan ulang (hemat token).')
@@ -862,7 +939,9 @@ def jalankan(DC, env, opus, slug, jenis, p):
             f"{sum(len(k['poin']) for k in data['menu'])} menu, {len(gambar)} gambar klien.")
         for c in data.get('belum_jelas') or []:
             log(f'  ? {c}')
-        L.catat(slug, 'Claude', 'menyusun Rangkuman Website Konsep (Word)')
+        L.catat(slug, 'Claude', f"menyusun Rangkuman Website Konsep (Word) (brief v{L.naik_versi_brief(slug, 'Claude', ['rangkuman'])})")
+    elif jenis == 'cek':
+        return simpan_cek(slug, data, bahan_cek, sidik_cek, sidik, detik, biaya)
     elif jenis == 'saran':
         saran = {**L.bersihkan_saran(data, opus), 'brief_versi': dari}
         cadangkan(slug, 'saran.json')
@@ -878,6 +957,7 @@ def jalankan(DC, env, opus, slug, jenis, p):
             L.tulis_teks(slug, nama, data[kunci].strip() + '\n')
         catatan_pm = [str(x) for x in data.get('ringkasan_pm') or []]
         L.ubah_proyek(slug, lambda x: x.update(ringkasan_brief=catatan_pm,
+                                               prd_brief_versi=dari,
                                                susun_diagram_ulang=bool(data.get('diagram_perlu_ulang', True))))
         log(f'SELESAI dalam {detik} dtk (setara API ${biaya}). PRD {len(data["prd_md"]):,} karakter, '
             f'DESIGN {len(data["design_md"]):,} karakter.')

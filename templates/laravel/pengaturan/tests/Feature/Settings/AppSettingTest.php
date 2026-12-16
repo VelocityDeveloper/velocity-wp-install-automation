@@ -100,6 +100,9 @@ test('other users cannot open or change app settings', function () {
     $this->post(route('app-settings.update'), ['app_name' => 'Retas'])->assertForbidden();
 
     expect(Setting::appName())->toBe(config('app.name'));
+
+    // Tombol "Bantuan Support" & menu Pengaturan > Aplikasi hanya untuk peran utama (admin/owner).
+    $this->get(route('home'))->assertInertia(fn (Assert $page) => $page->where('site.can_manage', false));
 });
 
 test('setting seeder keeps a name changed in settings', function () {

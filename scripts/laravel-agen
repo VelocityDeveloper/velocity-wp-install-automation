@@ -537,8 +537,9 @@ def verifikasi(app, app_dir, pengguna, port):
     langkah = [
         ('pint', 'vendor/bin/pint', 300),
         ('migrate', 'php artisan migrate --force', 300),
-        ('tes', 'php artisan test --compact', 900),
+        # build sebelum tes: tes yang membuka halaman Inertia baru butuh manifest Vite terbaru (project-132 F16, 7 Des)
         ('build', 'npm run build', 600),
+        ('tes', 'php artisan test --compact', 900),
     ]
     for nama, perintah, batas in langkah:
         log(f'verifikasi: {perintah}')

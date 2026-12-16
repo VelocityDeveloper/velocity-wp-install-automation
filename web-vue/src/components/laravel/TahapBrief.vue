@@ -12,6 +12,8 @@ import RangkumanKlien from './RangkumanKlien.vue'
 import ContohTampilan from './ContohTampilan.vue'
 import ReferensiDesain from './ReferensiDesain.vue'
 import PertanyaanKlien from './PertanyaanKlien.vue'
+import VersiBrief from './VersiBrief.vue'
+import CekRangkuman from './CekRangkuman.vue'
 import Ikon from '../Ikon.vue'
 import { aksi, pesanGalat, namaSaya, keNama } from '../../laravel.js'
 import { konfirmasi } from '../../konfirmasi.js'
@@ -145,6 +147,7 @@ const hitungKata = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0)
   <section v-else class="kartu" aria-labelledby="h-dok">
     <div class="kartu-judul">
       <h2 id="h-dok">Dokumen spesifikasi</h2>
+      <VersiBrief :d="d" jenis="prd" />
       <div class="tab" role="tablist" aria-label="Dokumen">
         <button v-for="x in DOK" :key="x.kunci" type="button" role="tab" :aria-selected="tabDok.kunci === x.kunci" :class="{ aktif: tabDok.kunci === x.kunci }" @click="tab = x.kunci">
           {{ x.label }}<i v-if="dok[x.kunci] !== asal[x.kunci]" class="ubah" aria-label="belum disimpan" />
@@ -154,6 +157,7 @@ const hitungKata = (t) => (t.trim() ? t.trim().split(/\s+/).length : 0)
     <p v-if="dikunci" class="pesan-status">Estimasi sudah dikunci; dokumen hanya bisa dibaca. Buka kunci di tab Estimasi untuk mengubah.</p>
     <p v-else class="redup bantu" v-html="tabDok.ket" />
     <p v-if="!adaDok && !dikunci" class="pesan-status">Belum ada dokumen. {{ pilihanPlatform ? 'Klik "Lanjut: susun PRD" di Saran platform' : 'Pilih platform di Saran platform, lalu klik "Lanjut: susun PRD"' }} agar Claude menyusunnya, atau tulis sendiri di bawah.</p>
+    <CekRangkuman v-if="!tabDok.diagram" :d="d" @ubah="emit('ubah')" />
     <details v-if="!tabDok.diagram && d.ringkasan_brief.length" class="hasil-claude lipat">
       <summary><b>Catatan Claude untuk PM</b> <span class="redup">({{ d.ringkasan_brief.length }} poin: keputusan, asumsi, pertanyaan)</span></summary>
       <ul><li v-for="(r, i) in d.ringkasan_brief" :key="i">{{ r }}</li></ul>

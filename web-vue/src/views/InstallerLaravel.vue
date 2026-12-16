@@ -14,7 +14,7 @@ import HapusProyek from '../components/laravel/HapusProyek.vue'
 import CatatanTim from '../components/laravel/CatatanTim.vue'
 import ServerDev from '../components/laravel/ServerDev.vue'
 import { pakaiPolling, kirim, waktuLalu } from '../api.js'
-import { namaSaya, KONDISI_SERVER, STATUS_PROYEK, TAHAP, indeksTahap, pesanGalat, hariJam, tabUrl, reviewMendesak, angkaToken } from '../laravel.js'
+import { JOB, namaSaya, KONDISI_SERVER, STATUS_PROYEK, TAHAP, indeksTahap, pesanGalat, hariJam, tabUrl, reviewMendesak, angkaToken } from '../laravel.js'
 
 const router = useRouter()
 const { data, galat, memuat, muatUlang } = pakaiPolling('/api/laravel', 10000)
@@ -111,7 +111,6 @@ const judulToken = (t) => [
   `Agen fitur: ${t.agen.toLocaleString('id-ID')}`,
   t.biaya_usd ? `Setara ≈ $${t.biaya_usd.toLocaleString('id-ID')} harga API` : '',
 ].filter(Boolean).join('\n')
-const JOB = { susun: 'Claude menyusun brief', diagram: 'Claude menyusun ERD & flowchart', estimasi: 'Claude menyusun estimasi', install: 'Install berjalan', agen: 'Agen Claude bekerja' }
 </script>
 
 <template>
