@@ -73,6 +73,18 @@ RE_EVAL_INPUT = r(r'\b(?:eval|assert|system|passthru|shell_exec|popen|proc_open|
 # Kit doorway p_univ (beritaintelijen.news, 6 Des 2026): folder acak berisi conf.php `$bot_group = "obama26x";` + .htaccess
 # yang me-rewrite semua berkas ke p_univ.php. conf.php hanya berisi satu variabel itu → cocokkan seluruh berkas.
 RE_PUNIV = r(r'RewriteRule\s+\(\[\^/\]\*\\\.\.\+\)\s+p_univ\.php|\A\s*<\?php\s*\$bot_group\s*=\s*[\'"][\w-]{1,40}[\'"]\s*;\s*(?:\?>)?\s*\Z')
+# Kit pahki/radarjokotingkir 14 Des (sandi admin bocor → upload plugin → backdoor ber-mtime palsu disisipkan di berkas sah).
+RE_KIT_TAB = r(r'\A(?:\xef\xbb\xbf)?<\?php\t{20,}[^\s][^\n]{0,400}?\$_(?:POST|COOKIE|REQUEST|GET|SERVER)\b')
+RE_KIT_XOR_ALFA = r(r'[\'"]abcdefghijklmnopqrstuvwxyz0123456789[\'"]')
+RE_KIT_EXPLODE_TITIK = r(r'explode\s*\(\s*[\'"]\.[\'"]\s*,')
+RE_KIT_XOR_ANGKA = r(r'\)\s*\^\s*\d{1,3}\b')
+RE_KIT_INCLUDE = r(r'\b(?:include|require)(?:_once)?\b\s*\(?\s*\$')
+RE_KIT_INPUT = r(r'\$_(?:POST|COOKIE|REQUEST|GET)\b')
+RE_KIT_TEMP = r(r'array_filter\s*\(\s*\[[^\]]{0,400}?[\'"]/dev/shm[\'"][^\]]{0,400}?\]')
+RE_KIT_CHR_XOR = r(r'chr\s*\(\s*ord\s*\([^)]{1,40}\)\s*\^\s*\d{1,3}\s*\)')
+RE_KIT_COOKIE_ARIT = r(r'isset\s*\(\s*\$_COOKIE\s*\[\s*-?\d+\s*[-+]\s*-?\d+\s*\]\s*\)')
+RE_KIT_PANGGIL_DINAMIS = r(r'\$\w+\[\d+\]\s*\(\s*\$')
+RE_KIT_COOKIE_339 = r(r'isset\s*\(\s*\$_COOKIE\s*\[\s*3\s*\]\s*\)\s*&&\s*isset\s*\(\s*\$_COOKIE\s*\[\s*39\s*\]\s*\)')
 RE_MAILER = r(r'leafmailer\.pw|\$leaf\[\s*[\'"]version[\'"]\s*\]|Leaf\s+PHPMailer|Owl\s+PHPMailer|alexusMailer|xLeet\s*PHPMailer', 0)
 RE_SHELL = r(r'FilesMan|b374k|c99shell|r57shell|IndoXploit|AnonymousFox|ALFA_DATA|\bWSOsetcookie\b|FoxAuto|0x1949|Mini\s*Shell\s*\d|BlackDragon|PHP\s+File\s+manager\s+ver\b|<title>\s*Gecko\s*\[', 0)
 RE_EKSEKUSI = r(r'\b(?:system|shell_exec|passthru|proc_open|popen|exec|eval|move_uploaded_file)\s*\(')
@@ -879,6 +891,30 @@ def ptr_elem(teks, path):
     return potong(teks, m) if m and b'.elem' in teks and b'include' in teks else None
 
 
+def kit_xor_alfa(teks, path):
+    # Alfabet a-z0-9 sering dipakai pembuat string acak sah → wajib explode('.') + XOR angka + include variabel + input pengunjung
+    m = RE_KIT_XOR_ALFA.search(teks)
+    return potong(teks, m) if m and RE_KIT_EXPLODE_TITIK.search(teks) and RE_KIT_XOR_ANGKA.search(teks) \
+        and RE_KIT_INCLUDE.search(teks) and RE_KIT_INPUT.search(teks) else None
+
+
+def kit_temp_dropper(teks, path):
+    # Daftar folder temp (/dev/shm, upload_tmp_dir) + chr(ord()^N) + include = tulis payload ke temp lalu jalankan
+    m = RE_KIT_TEMP.search(teks)
+    return potong(teks, m) if m and b'upload_tmp_dir' in teks and RE_KIT_CHR_XOR.search(teks) \
+        and RE_KIT_INCLUDE.search(teks) and RE_KIT_INPUT.search(teks) else None
+
+
+def kit_cookie(teks, path):
+    # Kunci cookie beraritmetika ($_COOKIE[38-38] …) ≥3× atau pasangan [3]/[39] + tulis berkas + include
+    m = RE_KIT_COOKIE_339.search(teks)
+    if not m:
+        semua = list(RE_KIT_COOKIE_ARIT.finditer(teks))
+        m = semua[0] if len(semua) >= 3 else None
+    return potong(teks, m) if m and RE_KIT_INCLUDE.search(teks) and (b'fopen' in teks or b'file_put_contents' in teks
+                                                                     or b'tempnam' in teks or RE_KIT_PANGGIL_DINAMIS.search(teks)) else None
+
+
 def fm_root(teks, path):
     # FM_ROOT saja bisa nama konstanta plugin sah → wajib ada .fm_key atau FM_PASS + move_uploaded_file
     m = RE_FM_ROOT.search(teks)
@@ -973,6 +1009,10 @@ TANDA = [
     ('VD.Webshell.StrSplit', 'Nama fungsi berkas dirakit str_split (file manager samaran)', 'virus', 'php', cari(RE_STR_SPLIT), (b'str_split',)),
     ('VD.PHP.ArrayBase64', 'Payload base64 dipecah dalam array + eval', 'virus', 'php', array_b64, (b'eval', b'assert', b'create_function')),
     ('VD.SEO.KitPUniv', 'Kit doorway p_univ (conf.php $bot_group + .htaccess rewrite ke p_univ.php)', 'virus', PHP | {'htaccess'}, cari(RE_PUNIV), (b'p_univ', b'$bot_group')),
+    ('VD.PHP.KitTabSisip', 'Backdoor disisipkan di baris 1: <?php + deretan tab lalu kode input (kit pahki 14 Des)', 'virus', 'php', cari(RE_KIT_TAB), (b'<?php' + b'\t' * 20,)),
+    ('VD.PHP.KitXorAlfanum', 'Dekoder XOR alfabet a-z0-9 + explode(".") lalu include (kit pahki 14 Des)', 'virus', 'php', kit_xor_alfa, (b'abcdefghijklmnopqrstuvwxyz0123456789',)),
+    ('VD.PHP.KitTempDropper', 'Tulis payload XOR ke /tmp,/dev/shm lalu include (kit pahki 14 Des)', 'virus', 'php', kit_temp_dropper, (b'/dev/shm',)),
+    ('VD.PHP.KitCookieArit', 'Backdoor kunci $_COOKIE[38-38]/[3]+[39] tulis berkas lalu include (kit pahki 14 Des)', 'virus', 'php', kit_cookie, (b'$_cookie[',)),
     ('VD.Mailer.Spam', 'Mailer massal mandiri (Leaf/Owl/xLeet PHPMailer) untuk kirim spam', 'virus', 'php', cari(RE_MAILER), (b'mailer',)),
     ('VD.Spam.JauhB64', 'Spam SEO: isi URL tersamar base64 diambil lalu dicetak ke halaman', 'virus', 'php', spam_jauh_b64, (b'ahr0c',)),
     ('VD.Backlink.Rot13', 'Backlink tersembunyi str_rot13', 'virus', 'php', cari(RE_ROT13_URL), (b'str_rot13',)),
