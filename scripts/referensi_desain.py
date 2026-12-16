@@ -113,7 +113,7 @@ def desain_lokal(domain):
     return pilih.resolve().as_uri()
 
 
-def cari_alamat(teks, bukan):
+def cari_alamat(teks, bukan, semua_tld=False):
     """URL situs pertama di teks: http(s):// lebih dulu, lalu domain polos.
 
     Klien sering menulis domain polos ("kontraktorhijau.com") — dulu hanya http(s)://
@@ -123,8 +123,12 @@ def cari_alamat(teks, bukan):
                 if not re.search(bukan, u, re.I)), '')
     if url:
         return url
+    # semua_tld: kolom URL hasil agen (pasti alamat web) boleh TLD apa pun, mis. kreditmotor.rmg.asia
+    # (speakermurahonline.com 2026-12-16 tertahan custom_tanpa_referensi_desain). Teks bebas tetap
+    # daftar tetap agar nama berkas (logo.jpeg) tidak terbaca situs.
+    tld = r'[a-z]{2,24}' if semua_tld else r'(?:com|net|org|id|biz|info|io|co)'
     polos = re.findall(r'(?<![@\w./-])((?:www\.)?[a-z0-9][a-z0-9-]*(?:\.[a-z0-9-]+)*'
-                       r'\.(?:com|net|org|id|biz|info|io|co)(?:/[^\s"<>]*)?)(?![\w@-])', teks, re.I)
+                       r'\.' + tld + r'(?:/[^\s"<>]*)?)(?![\w@-])', teks, re.I)
     return next(('https://' + u.rstrip('.,)"') for u in polos if not re.search(bukan, u, re.I)), '')
 
 
@@ -164,7 +168,7 @@ def referensi_form(domain):
         # Form dibaca agen Claude (scripts/baca-form-claude): referensi DESAIN sudah dipisah dari contoh
         # template & dari web sumber isi ("materi ambil dari ..."), jadi tidak ditebak lagi dari teks.
         for r in (form.get('data') or {}).get('referensi_desain') or []:
-            url = cari_alamat(str(r.get('url') or ''), bukan)
+            url = cari_alamat(str(r.get('url') or ''), bukan, semua_tld=True)
             if url:
                 return {'url': url, 'catatan': str(r.get('catatan') or '')[:400]}
         return {}
