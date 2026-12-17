@@ -147,3 +147,9 @@ radar-research-bot
 gunmarketplacebot
 wellknownbot
 domains-crawler/
+# Ditambah 17 Des 2026: crawler PDF/audit/data tanpa manfaat SEO klien (±3.400 req/hari, ±130 domain sanke+shiro).
+coreautobot
+nvbot
+localbizsitecheck
+livesignalsbot
+trustedbypeople.com
