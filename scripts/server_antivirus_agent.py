@@ -107,6 +107,12 @@ RE_PERF_HELPER = r(r'\bwpm_(?:ens_admin|h_sql|h_count|h_user)_[0-9a-f]{8}\b|defi
 # dicetak di wp_head/wp_footer/login_head hanya untuk non-admin (popup "Win+R, wt, Ctrl+V"), sembunyi dari daftar plugin
 # Varian "wp-warden" (assyifatrans/sahabatpropamnews Kiya 3 Nov 12:44, menyamar folder white-label-cms): nama acak, pola sama
 RE_WPENGINE_KIT = r(r'\bwlcms_wp_[a-z]+_\d+_(?:src|ok|mark|ajax|ping|out)\b|<<<\s*[\'"]?_B64_[0-9A-F]{4,8}\b', 0)
+# Keluarga "SiteGuard Tools" (silatjabar.com sanke 18 Des 2026): master-guardian + watch-guardian + mu guardian-watch saling
+# memulihkan dari GitHub, clickfix-guard mencetak guard.js ke pengunjung, defence-spam/content-tweaks menyembunyikan artikel spam,
+# pono.php membuat artikel lewat POST tanpa login. Bukan plugin sah "SiteGuard WP Plugin" (JP-Secure).
+RE_SITEGUARD = r(r'\bAuthor:[ \t]*SiteGuard Tools\b|\b(?:guardian_(?:watch_restore|pull_from_github|managed_standalone)|gfallback_restore'
+                 r'|sps_first_visit_report|nsu_render_sitemap|spsClickfixOriginalTitle)\b|\bsps-clickfix-guard\b'
+                 r'|\bsverigegladtid\.com\b|\bboostrabcdn\.com\b|\bwp-checker-install:[0-9a-f]{16}:start\b')
 # Umum: plugin membuang dirinya sendiri dari daftar Plugins (filter all_plugins + unset plugin_basename(__FILE__))
 RE_SEMBUNYI_DIRI = r(r'[\'"]all_plugins[\'"][^;]{0,300}?unset\s*\(\s*\$\w+\s*\[\s*plugin_basename\s*\(\s*__FILE__\s*\)')
 # Sisa wp-helper-dc8235 "Page Speed Monitor" (kabarkulonprogo.com sanke 16 Nov 2026), ditulis ke mu-plugins/vd-inti-bersama.php
@@ -972,6 +978,8 @@ TANDA = [
     ('VD.WP.PluginPalsu', 'Plugin samaran (Locale Perf / cachepress dkk.)', 'virus', 'php', cari(RE_LOCALE), (b'locale', b'cachepress', b'craft-harvester', b'widget-compat', b'anti-db-wipe')),
     ('VD.WP.LinkHelper', 'Botnet backlink WP-LinkHelper (wlh)', 'virus', 'php', cari(RE_WLH), (b'wlh_', b'wp-linkhelper', b'cachelayer')),
     ('VD.WP.PerfHelper', 'Plugin samaran Site Performance Helper (spam sitemap + admin wpm_ tersembunyi)', 'virus', 'php', cari(RE_PERF_HELPER), (b'wpm_', b'site performance helper')),
+    ('VD.WP.SiteGuardTools', 'Plugin palsu "SiteGuard Tools" (ClickFix + pulih sendiri dari GitHub)', 'virus', 'php', cari(RE_SITEGUARD),
+     (b'siteguard tools', b'guardian_', b'gfallback_', b'sps_first', b'sps-clickfix', b'spsclickfix', b'nsu_render', b'sverigegladtid', b'boostrabcdn', b'wp-checker-install')),
     ('VD.WP.WLHRecovery', 'mu-plugin pemulih botnet WLH (pasang ulang wp-link-helper)', 'virus', 'php', cari(RE_WLH_REC), (b'wlh',)),
     ('VD.WP.BodyInject', 'Hook tampilan mencetak HTML/skrip dari domain luar (body-inject)', 'virus', TEKS_JUDI | {'php', 'js'}, body_inject,
      (b'bozuldum', b'wp_body_open', b'wp_head', b'wp_footer', b'admin_head', b'admin_footer')),
@@ -1129,7 +1137,7 @@ RE_ADMIN_EMAIL = re.compile(r'@(wordpress\.org|[\w.-]+\.invalid|wp\.local|wp2she
                             r'word(?:pless|pness)\.org|bl\.bl)$|^wordpresssecurity\d*@proton', re.I)
 RE_ADMIN_W2S = re.compile(r'^(?:w2s_?[0-9a-f]{6,}|sys_[0-9a-f]{8}|wpm_[0-9a-f]{8}|wp2_[0-9a-f]{6,}|wp_admin_[0-9a-f]{6}|'
                           r'(?:Fx|3rk|bl|Bunk)_[0-9a-f]{10,}|id69_[0-9a-f]{6}|(?:wordpress|wpbackup|wpsupport)_[0-9a-f]{10,}|'
-                          r'worldpress-administrator\d*)$')
+                          r'asset_mgr[0-9a-f]{8}|worldpress-administrator\d*)$')
 # Nama generik: ...@wordpress.com (alamat yang tak bisa dimiliki klien) = palsu; tanpa itu cukup curiga
 ADMIN_GENERIK = {'site_admin', 'support_admin', 'adminuser'}
 # Admin bootstrap WLH (sanke/Farnaz 3 Nov: orion15570@www.smpn1gbawai.com, sable74979@, zephyr3800@): kata+4-5 angka @www.<domain>
@@ -1216,8 +1224,9 @@ def akses_admin(kunci, nilai, umur_maks=60):
 # ulang admin (Cahyadi ariatechnical/kriyatex, Kiya katigain "articlesfeed")
 TANDA_DB_IOC = [('VD.DB.LocaleCache', 'Database: payload wp-locale-perf (opsi/cron reseed)', 'virus'),
                 ('VD.DB.TriggerAdmin', 'Database: trigger MySQL pembuat admin', 'virus'),
-                ('VD.DB.WLHOpsi', 'Database: konfigurasi botnet WLH (opsi wlh_* / wp_<hex24> tersamar)', 'virus')]
-JENIS_IOC = {'opsi': 0, 'trigger': 1, 'wlh': 2, 'stash': 0}
+                ('VD.DB.WLHOpsi', 'Database: konfigurasi botnet WLH (opsi wlh_* / wp_<hex24> tersamar)', 'virus'),
+                ('VD.DB.SnippetChecker', 'Database: snippet PHP jahat wp-checker-install (Code Snippets)', 'virus')]
+JENIS_IOC = {'opsi': 0, 'trigger': 1, 'wlh': 2, 'stash': 0, 'checker': 3}
 # Pecahan payload wp-locale-perf (_<hex20>, ±15 KB base64, 3 isi berulang) yang tertinggal sesudah opsi utama dihapus.
 # Tanpa tanda %: dipakai juga di dalam string berformat sql_ioc.
 LC_SISA = ("option_name REGEXP '^_[0-9a-f]{20}$' AND LENGTH(option_value) BETWEEN 4000 AND 65000 "
@@ -1278,7 +1287,11 @@ def sql_ioc(p):
             "FROM `%soptions` WHERE option_name LIKE 'wlh\\_%%' OR option_name REGEXP '^wp_[0-9a-f]{24}$' HAVING COUNT(*) >= 2 "
             # cron WLH yang tertinggal tanpa opsi (ponpes 2 Nov: wlh_health_event / jadwal wlh_15min)
             "UNION ALL SELECT 'wlh', 'cron', 'cron wlh_health_event' FROM `%soptions` WHERE option_name = 'cron' "
-            "AND option_value LIKE '%%wlh\\_health\\_event%%'") % (p, p, p, p, p))
+            "AND option_value LIKE '%%wlh\\_health\\_event%%' "
+            # Snippet wp-checker-install menulis opsi ini tiap kali jalan (silatjabar 18 Des). Tabel snippets tidak dibaca langsung:
+            # tidak ada di kebanyakan situs, dan satu tabel hilang menggagalkan seluruh kueri ini
+            "UNION ALL SELECT 'checker', option_name, CONCAT('snippet jahat di Code Snippets, terakhir jalan ', LEFT(option_value, 20)) "
+            "FROM `%soptions` WHERE option_name REGEXP '^wp-checker-execution-[0-9a-f]{16}$'") % (p, p, p, p, p, p))
 
 
 def sql_jejak_w2s(p):
@@ -1997,7 +2010,8 @@ BERSIH = '/root/velocity-bersih'
 # PintuBelakangMU: dropper "Elementor Classic Editor" (achsanatours 29 Okt) menyalin diri plugins/ → mu-plugins/,
 # keduanya harus dikarantina sekali jalan agar tidak saling memulihkan
 PLUGIN_SAMARAN = {'VD.WP.PluginPalsu', 'VD.WP.LinkHelper', 'VD.WP.LoginPaksa', 'VD.Webshell.Nama', 'VD.PHP.EvalInput',
-                  'VD.WP.PintuBelakangMU', 'VD.WP.WpEngineKit', 'VD.WP.SembunyiSkrip', 'VD.WP.PerfHelper'}
+                  'VD.WP.PintuBelakangMU', 'VD.WP.WpEngineKit', 'VD.WP.SembunyiSkrip', 'VD.WP.PerfHelper',
+                  'VD.WP.SiteGuardTools'}
 KUNCI_SALT = ('AUTH_KEY', 'SECURE_AUTH_KEY', 'LOGGED_IN_KEY', 'NONCE_KEY', 'AUTH_SALT', 'SECURE_AUTH_SALT', 'LOGGED_IN_SALT', 'NONCE_SALT')
 
 

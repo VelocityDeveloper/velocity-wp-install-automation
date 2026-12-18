@@ -185,13 +185,24 @@ for login, email in (('smkndlin', 'smk1dlingo@gmail.com'), ('juraganf', 'imamsaj
                      ('admin', 'admin@contoh.com'), ('wordpress', 'a@contoh.com'), ('blog_admin', 'b@contoh.com'),
                      ('bl_ok', 'c@contoh.com'), ('fx_cc7212e93524x', 'd@contoh.com')):
     assert ag.admin_siluman(login, email, 500) is None, login
-assert "wlh\\_health\\_event" in ag.sql_ioc('wp_') and ag.sql_ioc('wp_').count('`wp_options`') == 4
+assert "wlh\\_health\\_event" in ag.sql_ioc('wp_') and ag.sql_ioc('wp_').count('`wp_options`') == 5
 tanda_f = lambda nama, isi: {t['id'] for t in ag.periksa('/home/u/domains/d/public_html/' + nama, ag.ekstensi(os.path.basename(nama)), isi)}
 PH = (b"<?php\n/*\nPlugin Name: Site Performance Helper\nDescription: Optimizes search engine visibility and rankings.\n*/\n"
       b"define('WPM_ADMIN', base64_decode('d3BtXzcwNWZmZDNi'));\nadd_action('wp_loaded', 'wpm_ens_admin_36c6a2ad');")
 assert 'VD.WP.PerfHelper' in tanda_f('wp-content/plugins/wp-helper-9ad144/wp-helper-9ad144.php', PH)
 assert 'VD.WP.PerfHelper' in tanda_f('wp-content/plugins/x/x.php', b"<?php add_filter('pre_user_query', 'wpm_h_sql_36c6a2ad', 99);")
 assert 'VD.WP.PerfHelper' not in tanda_f('wp-content/plugins/wp-meta/x.php', b"<?php $wpm_admin = get_option('wpm_settings'); // Site Performance")
+# 18 Des: "SiteGuard Tools" + snippet wp-checker-install (silatjabar sanke)
+for isi in (b"<?php\n/**\n * Plugin Name: Master Guardian\n * Author: SiteGuard Tools\n */",
+            b"<?php function guardian_watch_restore() {}", b"<?php wp_enqueue_script('sps-clickfix-guard', 'https://x.com/guard.js');",
+            b"<?php /* wp-checker-install:e4ac2e9cc9e80a5d:start */"):
+    assert 'VD.WP.SiteGuardTools' in tanda_f('wp-content/plugins/x/x.php', isi), isi
+assert 'VD.WP.SiteGuardTools' in ag.PLUGIN_SAMARAN
+for isi in (b"<?php\n/*\nPlugin Name: SiteGuard WP Plugin\nAuthor: EG Secure Solutions Inc.\n*/", b"<?php function guardian_init() { return 'Site Guardian'; }"):
+    assert 'VD.WP.SiteGuardTools' not in tanda_f('wp-content/plugins/siteguard/siteguard.php', isi), isi
+assert ag.TANDA_DB_IOC[ag.JENIS_IOC['checker']][0] == 'VD.DB.SnippetChecker' and 'wp-checker-execution-' in ag.sql_ioc('wp_')
+assert ag.admin_siluman('asset_mgra486fe53', 'asset-mgr@www.silatjabar.com', 500)[0][0] == 'VD.DB.AdminSiluman'
+assert ag.admin_siluman('asset_mgr', 'asset@contoh.com', 500) is None
 assert 'VD.WP.LinkHelper' in tanda_f('wp-content/mu-plugins/wp-0a1b2c3d4e5f.php', b"<?php $u = 'https://cachelayer.top/api/handshake';")
 # 3 Nov: ClickFix "Wp Engine" (attelect/steialamar/rgped sanke), KodExplorer + doorway list.txt + cloaker home.php (attelect)
 WPE = (b"<?php\n/**\n * Plugin Name:  Wp Engine\n */\nadd_filter( 'all_plugins', function( $plugins ) {\n    unset( $plugins[ plugin_basename( __FILE__ ) ] );\n"
