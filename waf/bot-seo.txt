@@ -153,3 +153,10 @@ nvbot
 localbizsitecheck
 livesignalsbot
 trustedbypeople.com
+# Ditambah 18 Des 2026: crawler data/riset tanpa manfaat SEO klien (±2.600 req/hari, ±400 log domain sanke+shiro).
+# Leikibot (iklan kontekstual) & YaK/linkfluence (media monitoring) SENGAJA TIDAK masuk.
+kyprosabot
+idws.st-crawler
+tour-data-pipeline
+pubsleuthbot
+heykeys.ai
