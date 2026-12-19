@@ -160,3 +160,11 @@ idws.st-crawler
 tour-data-pipeline
 pubsleuthbot
 heykeys.ai
+# Ditambah 19 Des 2026: crawler riset/data/scraper tanpa manfaat SEO klien (±4.000 req/hari sanke+shiro).
+# WoxaSearch (mesin cari kecil) & trendictionbot (media monitoring) SENGAJA TIDAK masuk.
+worldsim-research-bot
+rswcrawler
+genericwebcrawler
+asiarelaybot
+xtractabot
+skootlybot
