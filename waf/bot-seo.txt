@@ -168,3 +168,11 @@ genericwebcrawler
 asiarelaybot
 xtractabot
 skootlybot
+kakaobot
+# 20 Des 2026: scraper/pemindai komersial lolos ke PHP (audit harian)
+fossickbot
+ilaromarketscanbot
+labrixbot
+voosearchbot
+truespecbot
+dmarcerspotter
