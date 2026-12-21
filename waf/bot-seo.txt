@@ -176,3 +176,7 @@ labrixbot
 voosearchbot
 truespecbot
 dmarcerspotter
+hostmetabot
+telkomb2bleadbot
+globaldealbot
+havenrootsbot
