@@ -612,9 +612,25 @@ def include_tmp_unduh(teks, path):
     return potong(teks, m) if m and b'tmpfile' in teks.lower() and RE_UNDUH_APA.search(teks) else None
 
 
-def file_manager(teks, path):
+# Aplikasi buatan sendiri yang berlogin (dashboard.ditariglow.com, 22 Des 2026: unggah/api.php dikarantina otomatis padahal sah):
+# wajib memuat _auth.php sendiri, membandingkan kunci dengan hash_equals, dan tanpa fungsi eksekusi. Tetap dilaporkan (curiga).
+RE_FM_LOGIN = r(r'\brequire(?:_once)?\b[^;\n]{0,80}/_auth\.php[\'"]\s*;')
+RE_FM_EKSEKUSI = r(r'\b(?:eval|assert|exec|shell_exec|system|passthru|popen|proc_open|base64_decode|gzinflate|create_function|scandir|opendir|chdir)\s*\(')
+
+
+def fm_berlogin(teks):
+    return bool(RE_FM_LOGIN.search(teks) and b'hash_equals(' in teks and b'declare(strict_types=1)' in teks and not RE_FM_EKSEKUSI.search(teks))
+
+
+def file_manager_login(teks, path):
+    return 'unggah/hapus berkas di aplikasi berlogin sendiri' if fm_berlogin(teks) and file_manager(teks, path, True) else None
+
+
+def file_manager(teks, path, berlogin=False):
     # Webshell file manager mandiri: unggah + hapus/ganti nama + daftar folder dari input pengunjung, tanpa konteks WP/pustaka
     if not RE_SUPERGLOBAL.search(teks) or RE_WP_KONTEKS.search(teks) or len(teks) > 400000:
+        return None
+    if not berlogin and fm_berlogin(teks):
         return None
     n = sum(1 for x in RE_FM_OPS if x.search(teks))
     return '%d operasi berkas + input pengunjung (file manager mandiri)' % n if n >= 5 and RE_FM_OPS[0].search(teks) else None
@@ -974,6 +990,7 @@ TANDA = [
     ('VD.PHP.EvalUnduhTag', "eval('?>' . kode unduhan)", 'virus', 'php', eval_tag_unduh, (b'?>',)),
     ('VD.PHP.IncludeUnduh', 'include berkas sementara berisi unduhan', 'virus', 'php', include_tmp_unduh, (b'stream_get_meta_data',)),
     ('VD.Webshell.FileManager', 'File manager mandiri (webshell)', 'virus', 'php', file_manager, (b'move_uploaded_file',)),
+    ('VD.Curiga.FileManagerLogin', 'Unggah/hapus berkas di aplikasi berlogin sendiri', 'curiga', 'php', file_manager_login, (b'move_uploaded_file',)),
     ('VD.Deface.HackedBy', 'Halaman deface "hacked by"', 'virus', 'web', cari(RE_HACKED), (b'hacked', b'hack3d')),
     ('VD.WP.PluginPalsu', 'Plugin samaran (Locale Perf / cachepress dkk.)', 'virus', 'php', cari(RE_LOCALE), (b'locale', b'cachepress', b'craft-harvester', b'widget-compat', b'anti-db-wipe')),
     ('VD.WP.LinkHelper', 'Botnet backlink WP-LinkHelper (wlh)', 'virus', 'php', cari(RE_WLH), (b'wlh_', b'wp-linkhelper', b'cachelayer')),

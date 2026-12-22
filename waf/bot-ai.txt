@@ -193,3 +193,6 @@ aicrawler.store
 leadengine/
 # 19 Des 2026: LinkupBot = indeks API pencarian untuk agen AI (tanpa rujukan pengunjung), ±9.400 req/hari 1 IP 12 situs sanke.
 linkupbot
+# 22 Des 2026: pengambil isi untuk AI/riset model
+contextdevbot
+flappyresearchbot

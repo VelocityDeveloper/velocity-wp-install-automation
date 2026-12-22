@@ -180,3 +180,10 @@ hostmetabot
 telkomb2bleadbot
 globaldealbot
 havenrootsbot
+# 22 Des 2026: pengumpul data komersial/riset tanpa rujukan pengunjung (sanke+shiro, 100+ domain)
+valicitebot
+sellsforbot
+ferziaschooldirectory
+zondexbot
+cc-research-crawler
+directory-research-bot
