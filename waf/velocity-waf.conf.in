@@ -33,6 +33,36 @@ SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/bot-jahat.txt" \
 # Bot sah selalu mencantumkan URL info (+https://…), jadi tidak kena. nolog seperti 7700109 (proxy residensial).
 @SEO@SecRule REQUEST_HEADERS:User-Agent "@rx ^mozilla/5\.0 \(compatible; [a-z0-9_.-]*(?:crawler|spider|scraper|scanner)[a-z0-9_.-]*(?:/[0-9.]+)?\)$" \
 @SEO@    "id:7700114,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA generik tanpa identitas'"
+# 16 Des 2026: armada scraper berita 45 IP Google Cloud (35.206/16, 35.208/15) dengan UA Chrome 131 Windows persis ini,
+# ±140 rb request/hari di Sanke (±32% bloranews) + ±56 rb di Shiro, lolos karena UA mirip browser. Ukur Sanke: 140 rb dari
+# 151 rb UA ini berasal dari rentang tsb; pengunjung asli tak datang dari Google Cloud, Googlebot = 66.249.x (tak kena).
+# nolog seperti 7700109: tak dihitung BFM (IP cloud bisa berganti pemilik), cukup 429 di WAF.
+@SEO@SecRule REMOTE_ADDR "@ipMatch 35.206.0.0/16,35.208.0.0/15" \
+@SEO@    "id:7700257,phase:1,t:none,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper Google Cloud UA Chrome 131/160',chain"
+@SEO@    SecRule REQUEST_HEADERS:User-Agent "@rx ^mozilla/5\.0 \(windows nt 10\.0; win64; x64\) applewebkit/537\.36 \(khtml, like gecko\) chrome/(?:131|160)\.0\.0\.0 safari/537\.36$" "t:none,t:lowercase"
+# 17 Des 2026: catatanfaktanews.com dirayapi botnet proxy residensial (±111 IP banyak negara, 06.00 ±3 rb req/jam = 30x
+# normal) dengan UA Chrome 152 Windows persis ini: halaman artikel/indeks acak, referer situs sendiri, TIDAK pernah memuat
+# aset (0 dari 3.013). UA ini juga dipakai pengunjung asli di situs lain (memuat aset) → hanya situs ini. nolog: IP rumahan.
+SecRule SERVER_NAME "@rx ^(www\.)?catatanfaktanews\.com$" \
+    "id:7700258,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (catatanfaktanews)',chain"
+    SecRule REQUEST_HEADERS:User-Agent "@streq mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/152.0.0.0 safari/537.36" "t:none,t:lowercase"
+# 17 Des 2026: bukitbarisannews.com 08:04–08:05 botnet 46 IP (1 request/IP, UA berputar) ke /indeks/halaman-depan/?id=<angka>
+# acak; parameter id tidak dipakai situs dan tak pernah diminta pengunjung asli (55 hit seumur log, semua bot). nolog: IP rumahan.
+SecRule SERVER_NAME "@rx ^(www\.)?bukitbarisannews\.com$" \
+    "id:7700259,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Botnet halaman-depan ?id (bukitbarisannews)',chain"
+    SecRule REQUEST_FILENAME "@beginsWith /indeks/halaman-depan" "t:none,t:lowercase,chain"
+        SecRule ARGS_GET:id "@rx ^[0-9]+$" "t:none"
+# 17 Des 2026: okemov.com (kini WordPress Okemov News) dibanjiri botnet ±1.500 IP/jam (UA Chrome berputar) ke URL situs film lama
+# /detail.php?slug= & /play.php?id= (±12,6 rb/hari); berkasnya tidak ada → tiap 404 dirender WP. Tak pernah diminta Googlebot.
+SecRule SERVER_NAME "@rx ^(www\.)?okemov\.com$" \
+    "id:7700260,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Botnet URL film lama (okemov)',chain"
+    SecRule REQUEST_FILENAME "@rx ^/(?:detail|play|genres|movies)\.php$" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase"
+# 21 Des 2026: sadhanatennis.com (toko WooCommerce) dirayapi scraper terdistribusi ±44 IP/jam, ±60 req/mnt tetap, UA Chrome 152
+# Windows persis ini, hanya halaman /product/<slug>/ dengan referer /katalog/, TIDAK pernah memuat aset (0 dari 810 hari ini);
+# pengunjung asli situs ini Chrome 156/142 memuat aset. UA ini sama dengan catatanfaktanews → hanya situs ini. nolog: IP rumahan.
+SecRule SERVER_NAME "@rx ^(www\.)?sadhanatennis\.com$" \
+    "id:7700261,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (sadhanatennis)',chain"
+    SecRule REQUEST_HEADERS:User-Agent "@streq mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/152.0.0.0 safari/537.36" "t:none,t:lowercase"
 # Crawler AI Meta: IP-nya dipakai bersama facebookexternalhit (pratinjau link FB/WA) → hanya ditolak di WAF,
 # id terpisah agar tidak dihitung Brute Force (blokir IP CSF akan mematikan pratinjau share).
 # 13 Nov: + meta-webindexer/meta-externalads (crawler indeks/iklan Meta, ±16 rb request PHP/hari lolos di sanke).
@@ -241,6 +271,16 @@ SecRule REQUEST_FILENAME|ARGS:/^rest[^a-z0-9]route$/ "@rx (?:/wp-json/+|^/*)batc
 SecRule REQUEST_FILENAME|ARGS:/^rest[^a-z0-9]route$/ "@rx (?:/wp-json/+|^/*)batch(?:/|$)" \
     "id:7700255,phase:2,t:none,t:urlDecodeUni,t:removeWhitespace,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - REST batch/v1 cookie login palsu (wp2shell CVE-2026-63030)',chain"
     SecRule REQUEST_COOKIES:/^wordpress_logged_in/ "!@rx ^[^|]+\|[0-9]{9,11}\|[A-Za-z0-9]{43}\|[0-9a-f]{64}$" "t:none,t:urlDecodeUni"
+# 16 Des 2026: botnet (15+8 IP VPN, UA Mac Chrome 120) POST langsung ke berkas plugin/tema yang dulu disusupi pintu belakang
+# (pahki.or.id: class-bb-logic-rules-acf.php, revslider.php, page-data-global-colors.php, custom-header.php…; berkas sudah bersih).
+# Ukur 24 jam sanke+shiro: POST sah ke .php di wp-content hanya burst-statistics/endpoint.php, litespeed guest.vary.php,
+# simple-ajax-chat-core.php (dikecualikan). Dicatat 16–21 Des.
+# 21 Des 2026: → BLOKIR. Access log 6 hari (16–21 Des) sanke+shiro: POST sah lain hanya translatepress trp-ajax.php dan
+# tema Vel-Toko cart.php (sumberseragam) → ditambahkan ke pengecualian; sisanya botnet mencari pintu belakang.
+SecRule REQUEST_METHOD "@streq POST" \
+    "id:7700256,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - POST langsung ke PHP plugin/tema',chain"
+    SecRule REQUEST_FILENAME "@rx ^/wp-content/(?:plugins|themes)/.+\.ph(?:p\d?|tml|ar)$" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,chain"
+    SecRule REQUEST_FILENAME "!@rx /(?:burst-statistics/endpoint\.php|litespeed-cache/guest\.vary\.php|simple-ajax-chat/simple-ajax-chat-core\.php|translatepress-multilingual/includes/trp-ajax\.php|vel-toko/includes/stores/cart/cart\.php)$" "t:none,t:urlDecodeUni,t:normalizePath,t:lowercase"
 # wp-file-manager (elFinder, action mk_file_folder_manager): buat/ganti nama/unggah berkas .php atau simpan isi berkode PHP
 # = webshell (23 Okt montesso: admin bocor → mkfile search_template_*.php). Ukur access log 6 server: 2 hit, keduanya peretas.
 SecRule ARGS:action "@streq mk_file_folder_manager" \
@@ -284,8 +324,8 @@ SecAction "id:7700500,phase:1,pass,nolog,t:none,initcol:ip=%{REMOTE_ADDR}"
 # Blokir hanya di berkas yang disalahgunakan (bukan seluruh situs): banyak pengunjung sah berbagi IP (CGNAT seluler)
 SecRule IP:VW_XMLRPC_BLOK "@eq 1" \
     "id:7700501,phase:1,t:none,@AKSI406@,log,noauditlog,tag:'velocity-waf',tag:'ddos',msg:'Velocity WAF - Rate limit xmlrpc.php (brute force)',chain"
-    SecRule REQUEST_FILENAME "@endsWith /xmlrpc.php" "t:none,t:lowercase"
-SecRule REQUEST_FILENAME "@endsWith /xmlrpc.php" \
+    SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" "t:none,t:lowercase"
+SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" \
     "id:7700502,phase:1,pass,nolog,t:none,t:lowercase,chain"
     SecRule REQUEST_METHOD "@streq POST" "t:none,setvar:ip.vw_xmlrpc=+1,expirevar:ip.vw_xmlrpc=60"
 SecRule IP:VW_XMLRPC "@gt @XMLRPC_MAKS@" \
@@ -293,15 +333,15 @@ SecRule IP:VW_XMLRPC "@gt @XMLRPC_MAKS@" \
 # system.multicall = ratusan tebakan password dalam satu request, lolos rate limit per IP. Klien sah (Jetpack dari
 # WordPress.com, aplikasi WP) memanggil metode tunggal, jadi ditolak di semua mode tanpa ambang.
 # REQUEST_BODY hanya terisi lewat prosesor URLENCODED (bukan untuk text/xml), maka prosesor dipaksa di xmlrpc saja.
-SecRule REQUEST_FILENAME "@endsWith /xmlrpc.php" \
+SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" \
     "id:7700504,phase:1,pass,nolog,t:none,t:lowercase,ctl:requestBodyProcessor=URLENCODED"
-SecRule REQUEST_FILENAME "@endsWith /xmlrpc.php" \
+SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" \
     "id:7700505,phase:2,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - xmlrpc system.multicall (brute force massal)',chain"
     SecRule REQUEST_BODY "@rx <methodname>\s*system\.multicall\s*</methodname>" "t:none,t:lowercase"
 # POST xmlrpc hanya dari Jetpack asli (IP Automattic 192.0.64.0/18); IP kantor lewat ip-putih. Botnet ber-UA Jetpack
 # palsu dari ratusan IP seluler (±2/mnt per IP, di bawah rate limit) = ±10 rb/jam di Farnaz 17 Okt, 0 dari Automattic.
 # Id 77005xx → BFM kategori login (blokir IP 1 jam). Aplikasi WP mobile/posting jarak jauh ikut ditolak.
-SecRule REQUEST_FILENAME "@endsWith /xmlrpc.php" \
+SecRule REQUEST_FILENAME "@rx /xmlrpc\.php(?:/|$)" \
     "id:7700506,phase:1,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'ddos',msg:'Velocity WAF - xmlrpc POST bukan dari Jetpack (Automattic)',chain"
     SecRule REQUEST_METHOD "@streq POST" "t:none,chain"
     SecRule REMOTE_ADDR "!@ipMatch 192.0.64.0/18" "t:none"
