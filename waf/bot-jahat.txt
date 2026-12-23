@@ -64,3 +64,8 @@ wp-extra/
 # 11 Des 2026: wp2shell — UA alat eksploit CVE-2026-63030 (batch/v1 dgn cookie palsu, smk-wh2sby sanke).
 wp2shell
 sunrisetranscription
+# 23 Des 2026: pemindai tanpa izin (daftar jalur /discuss/, /wp-admin/, sidik server), 1–10 IP pusat data.
+scraperbot/2.0
+rust_sniffer
+realcyber-enricher
+vadum-scanner

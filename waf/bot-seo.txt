@@ -187,3 +187,13 @@ ferziaschooldirectory
 zondexbot
 cc-research-crawler
 directory-research-bot
+# 23 Des 2026: pengumpul data/lead/monitor domain, sedikit IP, tanpa rujukan pengunjung (ukur sanke+shiro 24 jam, ±1.700 req).
+atevesearch
+emailfinder/
+notiondomainchecker
+saas catalog check
+spialcommerce
+mapindexbot
+domainscope/
+domainintel/
+intelx.io_bot

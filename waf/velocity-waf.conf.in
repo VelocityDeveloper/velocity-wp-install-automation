@@ -33,6 +33,11 @@ SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/bot-jahat.txt" \
 # Bot sah selalu mencantumkan URL info (+https://…), jadi tidak kena. nolog seperti 7700109 (proxy residensial).
 @SEO@SecRule REQUEST_HEADERS:User-Agent "@rx ^mozilla/5\.0 \(compatible; [a-z0-9_.-]*(?:crawler|spider|scraper|scanner)[a-z0-9_.-]*(?:/[0-9.]+)?\)$" \
 @SEO@    "id:7700114,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA generik tanpa identitas'"
+# 23 Des 2026: pemindai/scraper bernama yang memakai proxy rumahan atau ratusan IP cloud sekali pakai (CMS-Security-Auditor mengaku
+# "authorized self-check" tapi datang dari 42 IP ±25 negara, menebak halaman login; DefaultsExposed 337 IP AWS ke ±570 domain/server;
+# GeedoShopProductFinder ±3,3 rb/hari halaman produk). Ukur sanke+shiro 24 jam: 0 pengunjung asli. nolog: IP rumahan/cloud tak diblokir CSF.
+@SEO@SecRule REQUEST_HEADERS:User-Agent "@pm cms-security-auditor wp-safe-scanner defaultsexposed geedoshopproductfinder websitebusinessscanner go_infrastructure_fetch_cache go-url-categorizer ant-html/" \
+@SEO@    "id:7700263,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Pemindai/scraper lewat proxy (tanpa blokir IP)'"
 # 16 Des 2026: armada scraper berita 45 IP Google Cloud (35.206/16, 35.208/15) dengan UA Chrome 131 Windows persis ini,
 # ±140 rb request/hari di Sanke (±32% bloranews) + ±56 rb di Shiro, lolos karena UA mirip browser. Ukur Sanke: 140 rb dari
 # 151 rb UA ini berasal dari rentang tsb; pengunjung asli tak datang dari Google Cloud, Googlebot = 66.249.x (tak kena).
@@ -60,8 +65,9 @@ SecRule SERVER_NAME "@rx ^(www\.)?okemov\.com$" \
 # 21 Des 2026: sadhanatennis.com (toko WooCommerce) dirayapi scraper terdistribusi ±44 IP/jam, ±60 req/mnt tetap, UA Chrome 152
 # Windows persis ini, hanya halaman /product/<slug>/ dengan referer /katalog/, TIDAK pernah memuat aset (0 dari 810 hari ini);
 # pengunjung asli situs ini Chrome 156/142 memuat aset. UA ini sama dengan catatanfaktanews → hanya situs ini. nolog: IP rumahan.
-SecRule SERVER_NAME "@rx ^(www\.)?sadhanatennis\.com$" \
-    "id:7700261,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (sadhanatennis)',chain"
+# 23 Des 2026: satriasoewoko.com pola sama (352 IP, ±90 req/mnt, 0 aset dari 948) → ikut aturan ini.
+SecRule SERVER_NAME "@rx ^(www\.)?(sadhanatennis|satriasoewoko)\.com$" \
+    "id:7700261,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (sadhanatennis, satriasoewoko)',chain"
     SecRule REQUEST_HEADERS:User-Agent "@streq mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/152.0.0.0 safari/537.36" "t:none,t:lowercase"
 # Crawler AI Meta: IP-nya dipakai bersama facebookexternalhit (pratinjau link FB/WA) → hanya ditolak di WAF,
 # id terpisah agar tidak dihitung Brute Force (blokir IP CSF akan mematikan pratinjau share).
@@ -245,6 +251,11 @@ SecRule ARGS_GET_NAMES|REQUEST_HEADERS:Referer "@rx ^lowc$|^https?://[^/]*\.site
 # atau =x&=y&=z[&cb=n]) -> 403 sebelum ke backend. Dulu edit manual shiro ber-id 7700230 (bentrok dgn LOWC sanke).
 SecRule QUERY_STRING "@rx ^(?:_t=\d{13}|v=[A-Za-z0-9]+&ts=\d{10,13}&id=[A-Za-z0-9]+&t=\d{10,13}|=[^&]*&=[^&]*&=[^&]*(?:&cb=\d+)?)$" \
     "id:7700231,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'banjir',msg:'Velocity WAF - Banjir query acak pemecah cache'"
+# 23 Des 2026: eksploit SharePoint/ASP.NET (sesi tanpa cookie "/(X(A))/a:…Function G…") disemprotkan ke semua situs: ±28 rb (sanke) +
+# ±19 rb (shiro) request/hari dari ±13 IP Azure/Google Cloud/DigitalOcean, 0 dijawab 200. Dulu hanya ditolak CRS 930100 (fase 2, tidak
+# memicu CSF) → IP yang sama kembali seharian. Tak ada situs PHP yang memakai segmen /(X(…)); log → BFM memblokir IP 24 jam.
+SecRule REQUEST_URI_RAW "@rx (?i)^[^?]*/(?:\(|%28)[AFSX](?:\(|%28)" \
+    "id:7700262,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Eksploit SharePoint/ASP.NET (sesi tanpa cookie)'"
 # wp2shell CVE-2026-63030 (KEV): route confusion REST batch/v1 + SQLi → RCE tanpa login. 22 Okt: ±27 rb POST tamu/72 jam di
 # 6 server, situs WP 7.0.0–7.0.1/6.9.0–6.9.4 diretas (khankimi, bayarlis); editor Gutenberg (cookie login) ±20, aplikasi tanpa cookie 0.
 # Variasi: /index.php/wp-json, //, huruf besar, %-encoding ganda, rest_route di query ATAU body, nama rest.route/rest route (PHP → _).
