@@ -91,7 +91,7 @@ AI_PERAN_TETAP = (
     ('baca_form', 'Baca form isian klien: nama, kontak, warna, referensi, pesan tambahan', 'baca-form-claude',
      'BACA_FORM_CLAUDE', '1'),
 )
-# Model agen = Opus terbaru yang dikenal CLI Claude (diresolve & disimpan scripts/desain-claude).
+# Model agen = Sonnet terbaru yang dikenal CLI Claude (diresolve & disimpan scripts/desain-claude).
 DESAIN_CLAUDE_MODEL = Path('/var/lib/velocity/desain-claude-model.json')
 AUTOPILOT_ENV = Path('/etc/velocity/installer-autopilot.env')
 AI_PROMPTS = AI_CONFIG_DIR / 'prompts'
@@ -489,6 +489,17 @@ def server_test(payload):
         return {'ok': False, 'error': (pesan[-1] if pesan else f'exit_{r.returncode}')[:200], 'ms': ms}
     return {'ok': True, 'hostname': baris[0][:120], 'directadmin': 'DA=ya' in baris, 'ms': ms}
 
+# Fungsi IP per server (diisi tangan): dipadukan dengan IP terpasang dari RESOURCE_CMD di /server dan tab Per IP /server/spam.
+SERVERS_IP = Path('/var/lib/velocity/servers-ip.json')
+
+
+def ip_fungsi():
+    try:
+        return {k: v for k, v in json.loads(SERVERS_IP.read_text()).items() if not k.startswith('_')}
+    except (OSError, ValueError):
+        return {}
+
+
 # Kapasitas disk & pemakaian resource tiap server (GET /api/servers/resource).
 # Satu SSH per server secara paralel; CPU dari dua cuplikan /proc/stat berjarak 1 detik.
 RESOURCE_TTL = 60
@@ -497,11 +508,12 @@ _resource_lock = threading.Lock()
 RESOURCE_CMD = r"""echo "H $(hostname)"; echo "N $(nproc)"; echo "L $(cut -d' ' -f1-3 /proc/loadavg)"; echo "U $(cut -d. -f1 /proc/uptime)"
 a=$(head -1 /proc/stat); sleep 1; b=$(head -1 /proc/stat); echo "C1 $a"; echo "C2 $b"
 grep -E '^(MemTotal|MemAvailable|SwapTotal|SwapFree):' /proc/meminfo | sed 's/^/M /'
-df -PB1 -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x fuse.sshfs 2>/dev/null | awk 'NR>1{print "D",$6,$2,$3,$4}'"""
+df -PB1 -x tmpfs -x devtmpfs -x overlay -x squashfs -x efivarfs -x fuse.sshfs 2>/dev/null | awk 'NR>1{print "D",$6,$2,$3,$4}'
+ip -4 -o addr show scope global 2>/dev/null | awk '{print "I",$2,$4}'"""
 
 
 def _parse_resource(teks):
-    out = {'disks': []}
+    out = {'disks': [], 'ip': []}
     mem, cpu = {}, {}
     for baris in teks.splitlines():
         kode, _, isi = baris.partition(' ')
@@ -519,6 +531,9 @@ def _parse_resource(teks):
             elif kode == 'M':
                 k, v = isi.split(':', 1)
                 mem[k.strip()] = int(v.split()[0]) * 1024
+            elif kode == 'I':
+                iface, cidr = isi.split()[:2]
+                out['ip'].append({'iface': iface, 'ip': cidr.split('/')[0], 'cidr': cidr})
             elif kode == 'D':
                 mount, total, used, free = isi.rsplit(' ', 3)
                 total, used, free = int(total), int(used), int(free)
@@ -705,6 +720,7 @@ def _reboot_simpan():
 # tujuan installer, CSF, WAF, atau antivirus. Entri = kolom server biasa + 'jenis' ('lokal' | 'backup').
 # Server hosting dari servers.json berjenis 'hosting'; jenis jadi tag pembeda di halaman Server.
 # Jenis 'vps' = node VPS velocity-cloud (Incus, mis. Matsuba): hanya Monitoring/Resource, tanpa Proteksi.
+# Jenis 'internal' = VPS internal kantor (Sumopod; bukan untuk klien, SSH user ubuntu): sama, tanpa Proteksi.
 MONITOR_TAMBAHAN = Path('/var/lib/velocity/servers-monitor.json')
 JENIS_PC = ('lokal', 'backup')
 
@@ -815,7 +831,7 @@ def _daftar_server():
 def _server_proteksi():
     """Server hosting (CSF) + PC kantor (firewalld/ufw); agen memilih backend sendiri."""
     # Node VPS: firewall nftables dari pasang-node-publik.sh (DNAT relay ke VM), agen firewall tak boleh menyentuhnya
-    return [s for s in server_dipantau() if s.get('jenis') != 'vps']
+    return [s for s in server_dipantau() if s.get('jenis') not in ('vps', 'internal')]
 
 
 def _firewall_satu(srv, key, kode, perintah, batas=60):
@@ -866,6 +882,29 @@ def server_firewall(paksa=False):
             return {'error': err}
         return {'servers': hasil, 'diambil': int(now)}
     return _cache_firewall.ambil('ringkas', ambil, FIREWALL_TTL, paksa)
+
+
+RINGKAS_BARIS = 100
+
+
+def firewall_ringkas(data):
+    """Untuk polling halaman (data penuh 7+ MB): deny/sementara dipotong ke 100 terbaru + jumlah & hitungan per sumber."""
+    out = []
+    for s in data.get('servers') or []:
+        s = dict(s)
+        for k in ('deny', 'sementara'):
+            daftar = s.get(k)
+            if not isinstance(daftar, list):
+                continue
+            per = {}
+            for d in daftar:
+                if d.get('sumber'):
+                    per[d['sumber']] = per.get(d['sumber'], 0) + 1
+            s.setdefault('jumlah', {})[k] = len(daftar)
+            s.setdefault('per_sumber', {})[k] = per
+            s[k] = sorted(daftar, key=lambda d: d.get('waktu') or 0, reverse=True)[:RINGKAS_BARIS]
+        out.append(s)
+    return {**data, 'servers': out}
 
 
 def _ip_firewall(teks):
@@ -941,7 +980,7 @@ def firewall_aksi(payload):
 
 
 def firewall_log(host, hari, jenis='log'):
-    """Log firewall (jenis 'log' = lfd) atau WAF ('waf' = ModSecurity) satu server (host) atau semua; cache 60 dtk."""
+    """Log firewall (jenis 'log' = lfd), WAF ('waf' = ModSecurity) atau 'oom' (penjaga OOM PHP) satu server (host) atau semua; cache 60 dtk."""
     try:
         hari = max(1, min(14, int(hari)))
     except (TypeError, ValueError):
@@ -3658,14 +3697,23 @@ def lama_pengerjaan(domain):
 # Total token AI per domain untuk kolom Lama /installer/wordpress (permintaan user 2026-09-28):
 # Claude (sumber=claude: agen desain, baca form, dsb.) dipisah dari model lain (endpoint /ai/).
 _cache_token = {}
+# Tanpa kunci, puluhan permintaan membaca usage.jsonl (29 MB) bersamaan: 14 Des 2026 RAM 13 GB dan semua /api/installer 504.
+_kunci_token = threading.Lock()
 
 
 def token_domain(domain):
-    """{'claude': {...}, 'lain': {...}, 'total', 'run_terakhir': {...}} dari usage.jsonl, atau {}."""
+    """{'claude': {...}, 'lain': {...}, 'total', 'run_terakhir': {...}} dari usage.jsonl, atau {}. Segar tiap 30 detik."""
+    with _kunci_token:
+        if time.time() - _cache_token.get('dibaca', 0) >= 30:
+            _baca_token()
+        return _cache_token.get('data', {}).get(domain, {})
+
+
+def _baca_token():
     try:
         st = AI_USAGE.stat()
     except OSError:
-        return {}
+        return
     kunci = (st.st_mtime_ns, st.st_size)
     if _cache_token.get('kunci') != kunci:
         per = {}
@@ -3701,7 +3749,7 @@ def token_domain(domain):
             hasil[dom] = d
         _cache_token.clear()
         _cache_token.update(kunci=kunci, data=hasil)
-    return _cache_token['data'].get(domain, {})
+    _cache_token['dibaca'] = time.time()
 
 
 def run_terakhir():
@@ -4178,6 +4226,45 @@ def claude_akun_utama():
     return {'akun': str(d['akun']), 'oleh': d.get('oleh', ''), 'waktu': d.get('waktu', '')}
 
 
+# Akun Claude sesi bot Telegram @claudelocalpcbot (dibaca /opt/claude-tg/mulai-sesi.sh saat sesi mulai).
+CLAUDE_AKUN_TELEGRAM = Path('/var/lib/velocity/claude-akun/telegram.json')
+
+
+def claude_akun_telegram():
+    try:
+        d = json.loads(CLAUDE_AKUN_TELEGRAM.read_text())
+    except (OSError, ValueError):
+        d = {}
+    if not isinstance(d, dict) or str(d.get('akun')) not in ('1', '2'):
+        d = {'akun': '1'}
+    hasil = {'akun': str(d['akun']), 'oleh': d.get('oleh', ''), 'waktu': d.get('waktu', '')}
+    # Failover (17 Des 2026): akun yang benar-benar dipakai, ditulis claude-akun --akun-telegram tiap 5 mnt
+    try:
+        e = json.loads(CLAUDE_AKUN_TELEGRAM.with_name('telegram-efektif.json').read_text())
+        if isinstance(e, dict) and str(e.get('pilihan')) == hasil['akun']:
+            hasil['efektif'] = {k: str(e.get(k) or '') for k in ('akun', 'alasan', 'waktu')}
+    except (OSError, ValueError):
+        pass
+    return hasil
+
+
+def restart_sesi_telegram_saat_diam():
+    """Jadwalkan restart tiap sesi claude-tg@<id> yang jalan, begitu diam 2 mnt (konteks lanjut)."""
+    env = {**os.environ, 'XDG_RUNTIME_DIR': '/run/user/0'}
+    r = subprocess.run(['systemctl', '--user', 'list-units', 'claude-tg@*', '--state=running', '--plain', '--no-legend'],
+                       capture_output=True, text=True, env=env, timeout=10)
+    sesi = []
+    for baris in r.stdout.splitlines():
+        m = re.match(r'claude-tg@(\d+)\.service', baris.strip())
+        if not m:
+            continue
+        # unit tg-restart-<id> sudah ada (mis. dari segarkan) = restart memang sudah dijadwalkan
+        subprocess.run(['systemd-run', '--user', f'--unit=tg-restart-{m[1]}', '--collect',
+                        '/opt/claude-tg/restart-saat-diam.sh', m[1]], capture_output=True, env=env, timeout=10)
+        sesi.append(m[1])
+    return sesi
+
+
 # Ruas tidak boleh kosong dan `..` ditolak — id ikut masuk ke URL /api/ai/models/<id>/delete.
 CLAUDE_MODEL_ALIAS = ('opus', 'sonnet', 'haiku')
 AI_MODEL_ID_RE = re.compile(r'^[A-Za-z0-9._-]+(?:/[A-Za-z0-9._-]+)*$')
@@ -4215,7 +4302,7 @@ def add_ai_model(model_data):
     if model_data.get('provider') == 'claude_code':
         # Agen Claude Code: tanpa endpoint & API key, dipanggil lewat CLI `claude -p`
         # (scripts/ai-content-generator.py claude_call). Model = alias CLI.
-        nama = str(model_data.get('model') or '').strip() or 'opus'
+        nama = str(model_data.get('model') or '').strip() or 'sonnet'
         if nama not in CLAUDE_MODEL_ALIAS:
             return None, 'model_claude_tidak_dikenal'
         baru = {k: v for k, v in (lama or {}).items() if k not in ('endpoint', 'api_key')}
@@ -4282,7 +4369,7 @@ def model_desain_claude():
         model = json.loads(DESAIN_CLAUDE_MODEL.read_text()).get('model') or ''
     except (OSError, ValueError):
         model = ''
-    return f"agen Claude Code ({model or 'Opus terbaru'})"
+    return f"agen Claude Code ({model or 'Sonnet terbaru'})"
 
 
 def saklar_aktif(kunci, bawaan):
@@ -4325,7 +4412,7 @@ def test_claude_model(model):
     if kunci.is_file() and kunci.read_text().strip():
         env['ANTHROPIC_API_KEY'] = kunci.read_text().strip()
     try:
-        r = subprocess.run([claude, '-p', '--model', model.get('model') or 'opus', '--output-format', 'json',
+        r = subprocess.run([claude, '-p', '--model', model.get('model') or 'sonnet', '--output-format', 'json',
                             '--no-session-persistence', '--tools', ''],
                            input='Balas hanya dengan kata: OK', capture_output=True, text=True,
                            timeout=90, env=env, cwd='/tmp', check=False)
@@ -4810,7 +4897,7 @@ class Handler(BaseHTTPRequestHandler):
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
                 return
-            self._send_json(server_resource('segar' in parse_qs(parsed.query)))
+            self._send_json({**server_resource('segar' in parse_qs(parsed.query)), 'ip_fungsi': ip_fungsi()})
             return
         if path == '/api/servers/live':
             if not _check_auth(self):
@@ -4825,16 +4912,22 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(parsed.query, keep_blank_values=True)
             self._send_json(server_riwayat((q.get('rentang') or ['24j'])[0], (q.get('server') or [None])[0]))
             return
-        if path in ('/api/servers/firewall', '/api/servers/firewall/cek', '/api/servers/firewall/riwayat', '/api/servers/firewall/log', '/api/servers/firewall/waf'):
+        if path in ('/api/servers/firewall', '/api/servers/firewall/cek', '/api/servers/firewall/riwayat', '/api/servers/firewall/log', '/api/servers/firewall/waf', '/api/servers/firewall/oom'):
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
                 return
             q = parse_qs(parsed.query)
             if path == '/api/servers/firewall':
-                self._send_json(server_firewall('segar' in q))
+                data = server_firewall('segar' in q)
+                host = (q.get('server') or [''])[0]
+                if host:  # daftar penuh satu server (dimuat halaman saat dibutuhkan)
+                    data = {**data, 'servers': [s for s in data.get('servers') or [] if s.get('host') == host]}
+                elif 'ringkas' in q:
+                    data = firewall_ringkas(data)
+                self._send_json(data)
             elif path == '/api/servers/firewall/cek':
                 self._send_json(firewall_cek((q.get('ip') or [''])[0]))
-            elif path in ('/api/servers/firewall/log', '/api/servers/firewall/waf'):
+            elif path in ('/api/servers/firewall/log', '/api/servers/firewall/waf', '/api/servers/firewall/oom'):
                 self._send_json(firewall_log((q.get('server') or ['semua'])[0], (q.get('hari') or ['1'])[0], path.rsplit('/', 1)[1]))
             else:
                 self._send_json(firewall_riwayat())
@@ -4899,6 +4992,16 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(server_pantau.ringkasan())
             return
+        if path == '/api/servers/cve':  # CVE dependensi aplikasi custom PC lokal (scripts/cve-pantau)
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            try:
+                with open('/var/lib/cve-monitor/dash.json') as f:
+                    self._send_json(json.load(f))
+            except (OSError, ValueError):
+                self._send_json({'status': None, 'aplikasi': [], 'temuan': []})
+            return
         if path == '/api/servers/spam':
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
@@ -4906,7 +5009,22 @@ class Handler(BaseHTTPRequestHandler):
             q = parse_qs(parsed.query)
             host = (q.get('server') or [''])[0]
             segar = (q.get('segar') or [''])[0] == '1'
-            self._send_json({'email': server_pantau.spam(host, segar), **spam_situs(host)})
+            self._send_json({'email': server_pantau.spam(host, segar), 'judol': server_pantau.judol(host, segar), **spam_situs(host),
+                             'ip_fungsi': ip_fungsi().get(host, [])})
+            return
+        if path == '/api/servers/judol/isi':  # isi lengkap email terdeteksi Penjaga Email Judol (data klien: wajib login)
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            q = parse_qs(parsed.query)
+            r = server_pantau.judol_isi((q.get('server') or [''])[0], (q.get('id') or [''])[0])
+            self._send_json(r if r.get('ok') else {'error': r.get('error') or 'gagal'}, 200 if r.get('ok') else 404)
+            return
+        if path == '/api/servers/notif':  # lonceng notifikasi dashboard (App.vue); status dibaca disimpan di localStorage peramban
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            self._send_json(server_pantau.notif_daftar())
             return
         if path == '/api/servers/judi':
             if not _check_auth(self):
@@ -4991,7 +5109,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.send_header('Content-Type', jenis + ('; charset=utf-8' if jenis == 'text/html' else ''))
                 self.send_header('Content-Security-Policy',
                                  "default-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; "
-                                 "font-src https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net")
+                                 "font-src 'self' https://fonts.gstatic.com data:; script-src 'self' 'unsafe-inline' https://cdn.jsdelivr.net")
                 self.send_header('X-Content-Type-Options', 'nosniff')
                 self.send_header('Cache-Control', 'no-store')
                 self.send_header('Content-Length', str(len(data)))
@@ -5098,6 +5216,12 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(claude_akun_utama())
             return
+        if path == '/api/ai/claude-akun-telegram':
+            if not _check_auth(self):
+                self._send_json({'error': 'unauthorized'}, 401)
+                return
+            self._send_json(claude_akun_telegram())
+            return
         if path == '/api/ai/usage':
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
@@ -5171,12 +5295,13 @@ class Handler(BaseHTTPRequestHandler):
                           '/api/servers/bfm/aksi', '/api/servers/bfm/setelan',
                           '/api/servers/limit/aksi',
                           '/api/servers/pantau/aksi', '/api/servers/pantau/lepas', '/api/servers/pantau/tahan',
-                          '/api/servers/pantau/akun', '/api/servers/pantau/karantina',
+                          '/api/servers/pantau/akun', '/api/servers/pantau/karantina', '/api/servers/pantau/judol',
+                          '/api/servers/pantau/tinjau', '/api/servers/pantau/judol-tinjau',
                           '/api/servers/cms/scan', '/api/servers/cms/scan/akun',
                           '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek',
                           '/api/servers/guard/celah/scan', '/api/servers/guard/insiden',
                           '/api/ai/models', '/api/ai/models/test', '/api/ai/models/set-default',
-                          '/api/ai/content/run', '/api/ai/claude-akun')
+                          '/api/ai/content/run', '/api/ai/claude-akun', '/api/ai/claude-akun-telegram')
         is_allowed = path in allowed_static or path.startswith('/api/ai/models/') or path.startswith('/api/laravel/')
         if not is_allowed:
             self.send_error(404)
@@ -5308,7 +5433,8 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(obj, kode)
                 return
             if path in ('/api/servers/pantau/aksi', '/api/servers/pantau/lepas', '/api/servers/pantau/tahan', '/api/servers/pantau/akun',
-                        '/api/servers/pantau/karantina'):
+                        '/api/servers/pantau/karantina', '/api/servers/pantau/judol', '/api/servers/pantau/tinjau',
+                        '/api/servers/pantau/judol-tinjau'):
                 # Blokir IP / hapus email frozen / bekukan antrean di server produksi: Origin wajib sama dengan Host
                 origin = urlparse(self.headers.get('Origin') or '').netloc
                 if origin and origin != (self.headers.get('Host') or ''):
@@ -5316,6 +5442,9 @@ class Handler(BaseHTTPRequestHandler):
                     return
                 obj, kode = (server_pantau.aksi(payload) if path.endswith('/aksi') else server_pantau.akun_aksi(payload) if path.endswith('/akun') else
                              server_pantau.karantina_aksi(payload) if path.endswith('/karantina') else
+                             server_pantau.judol_aksi(payload) if path.endswith('/judol') else
+                             server_pantau.judol_tinjau_aksi(payload) if path.endswith('/judol-tinjau') else
+                             server_pantau.tolak_tinjau_aksi(payload) if path.endswith('/tinjau') else
                              server_pantau.ubah_pengirim(payload, 'tahan_pengirim' if path.endswith('/tahan') else 'lepas_pengirim'))
                 self._send_json(obj, kode)
                 return
@@ -5414,6 +5543,31 @@ class Handler(BaseHTTPRequestHandler):
                                        'waktu': time.strftime('%Y-%m-%d %H:%M:%S')}))
             tmp.replace(CLAUDE_AKUN_UTAMA)
             self._send_json({'status': 'ok', **claude_akun_utama()})
+            return
+        if path == '/api/ai/claude-akun-telegram':
+            try:
+                length = int(self.headers.get('Content-Length') or 0)
+                payload = json.loads(self.rfile.read(length) or b'{}')
+            except (ValueError, OSError):
+                self._send_json({'error': 'invalid_json'}, 400)
+                return
+            akun = str(payload.get('akun') or '')
+            if akun not in ('1', '2'):
+                self._send_json({'error': 'akun_tidak_dikenal'}, 400)
+                return
+            lama = claude_akun_telegram()['akun']
+            CLAUDE_AKUN_TELEGRAM.parent.mkdir(parents=True, exist_ok=True)
+            tmp = CLAUDE_AKUN_TELEGRAM.with_suffix('.tmp')
+            pelaku = sesi_dash.dari_cookie(self.headers.get('Cookie')) or {}
+            tmp.write_text(json.dumps({'akun': akun, 'oleh': str(payload.get('oleh') or pelaku.get('nama') or pelaku.get('user') or ''),
+                                       'waktu': time.strftime('%Y-%m-%d %H:%M:%S')}))
+            tmp.replace(CLAUDE_AKUN_TELEGRAM)
+            try:
+                sesi = restart_sesi_telegram_saat_diam() if akun != lama else []
+            except (OSError, subprocess.SubprocessError) as e:
+                self._send_json({'error': f'tersimpan, tapi restart sesi gagal: {e}'}, 500)
+                return
+            self._send_json({'status': 'ok', 'sesi': sesi, **claude_akun_telegram()})
             return
         if path == '/api/ai/models/pemakaian':
             try:

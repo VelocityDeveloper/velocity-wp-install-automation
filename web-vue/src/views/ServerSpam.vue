@@ -3,7 +3,14 @@
 // - Email keluar : pengirim (akun SMTP / skrip PHP lokal) 24 jam dari exim mainlog — pesan, terkirim, bounce, subjek
 //                  terbanyak — + antrean per pengirim dengan tombol tahan (exim -Mf) / lepas (exim -Mt).
 // - Email masuk  : email yang ditolak exim 24 jam per jenis (RBL, SPF, SpamAssassin, …), IP, domain tujuan, alasan.
+// - Per IP       : email keluar (transport smtp) per IP sumber: terkirim/bounce/tunda, tujuan (Gmail/Outlook/…), alasan bounce.
+//                  Fungsi IP dari /var/lib/velocity/servers-ip.json (ip_fungsi); IP email yang belum mengirim tetap tampil 0.
 // - Spam situs   : temuan antivirus bertanda SEO/judi/kasino/cloaking/admin palsu per domain (tindakan di Antivirus).
+// - Email judol  : isi email keluar berisi judol/phishing/pinjol/obat/dewasa/penanda uji spammer (kategori, 7 Des sore) (Penjaga Email Judol, rspamd vg_judol.lua; data `judol` agen aksi `judol`):
+//                  per pengirim & per pesan + cuplikan 300 karakter; mode catat/tahan dan tahan/lepas pengirim
+//                  (POST /api/servers/pantau/judol). Notif masuk ke lonceng dashboard.
+// - Spam formulir: bagian data `judol` bertanda `formulir` (bot mengisi formulir/komentar situs; pengirim = situs korban), tampilan sama +
+//                  tanda "sudah dicek" per email (POST /api/servers/pantau/judol-tinjau; "Pesan asli" melepas email beku).
 // Data: GET /api/servers/spam?server=<host>[&segar=1] (agen scripts/server_pantau_agent.py aksi `spam`, cache 5 mnt).
 import { ref, computed, reactive, watch } from 'vue'
 import PilihServer from '../components/PilihServer.vue'
@@ -11,7 +18,7 @@ import PelakuAkun from '../components/PelakuAkun.vue'
 import GrafikBatangTumpuk from '../components/GrafikBatangTumpuk.vue'
 import { namaAkun } from '../akun.js'
 import { konfirmasi } from '../konfirmasi.js'
-import { kirim, pakaiPolling, tanggalWaktu, waktuLalu } from '../api.js'
+import { kirim, minta, pakaiPolling, tanggalWaktu, waktuLalu } from '../api.js'
 import { tabUrl } from '../laravel.js'
 import { pilihServer } from '../jenisServer.js'
 
@@ -19,7 +26,7 @@ const pan = pakaiPolling('/api/servers/pantau', 300000)
 const servers = computed(() => (pan.data.value?.server || []).map((s) => ({ name: s.name, host: s.host })))
 const pilih = pilihServer()
 const terpilih = computed(() => servers.value.find((s) => s.name === pilih.value) || servers.value[0] || null)
-const tab = tabUrl('tab', 'keluar', { boleh: ['keluar', 'masuk', 'situs'] })
+const tab = tabUrl('tab', 'keluar', { boleh: ['keluar', 'masuk', 'ip', 'situs', 'judol', 'formulir'] })
 
 const segar = ref(false)
 const urlSpam = () => (terpilih.value ? `/api/servers/spam?server=${encodeURIComponent(terpilih.value.host)}${segar.value ? '&segar=1' : ''}` : null)
@@ -47,6 +54,8 @@ const JENIS = {
 }
 const PESAN = {
   invalid_oleh: 'Masuk dulu lewat tombol "Masuk dengan VD.net" — setiap tindakan dicatat atas nama akun Anda.',
+  email_tidak_ada: 'Email ini sudah tidak ada di daftar 24 jam. Tekan Perbarui.',
+  gagal_dilepas: 'Email gagal dilepas dari antrean. Tekan Perbarui lalu coba lagi.',
   pengirim_tidak_sah: 'Alamat pengirim tidak sah.', server_tidak_dikenal: 'Server tidak dikenal.',
 }
 const pesan = reactive({ teks: '', galat: false })
@@ -71,6 +80,112 @@ async function ubahAntrean(p, tahan) {
   } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sedang[p.k] = false }
 }
 
+// Per IP
+const ipFungsi = computed(() => Object.fromEntries((sp.data.value?.ip_fungsi || []).map((f) => [f.ip, f])))
+// Pill peran IP di samping alamat, dibaca dari awal teks fungsi (ip_fungsi di installer_status.py)
+const PERAN_IP = [
+  [/^utama/i, 'IP utama', 'biru'],
+  [/^karantina/i, 'Karantina spam', 'kuning'],
+  [/^tidak dipakai/i, 'Tidak dipakai', 'abu'],
+  [/outlook/i, 'Khusus Outlook', 'ungu'],
+]
+const peranIp = (ip) => {
+  const f = ipFungsi.value[ip]?.fungsi || ''
+  const c = PERAN_IP.find(([re]) => re.test(f))
+  return c ? { label: c[1], kelas: c[2] } : null
+}
+const barisIp = computed(() => {
+  const ada = new Map((em.value.per_ip || []).map((x) => [x.ip, x]))
+  for (const f of sp.data.value?.ip_fungsi || []) {
+    if (f.email_keluar && !ada.has(f.ip)) ada.set(f.ip, { ip: f.ip, terkirim: 0, bounce: 0, tunda: 0, tujuan: {}, bounce_tujuan: {}, alasan: [] })
+  }
+  return [...ada.values()]
+})
+const perkiraan = computed(() => (em.value.per_ip || []).some((x) => !x.tercatat))
+const WARNA_IP = ['#5b8cff', '#34c77b', '#e8b54a', '#cc7a33', '#a78bfa', '#2bb3a8']
+const seriIp = computed(() => (em.value.per_ip || []).map((x, i) => ({ kunci: x.ip, label: x.ip, warna: WARNA_IP[i % WARNA_IP.length] })))
+const perJamIp = computed(() => {
+  const a = em.value.per_ip || []
+  const n = a[0]?.per_jam?.length || 0
+  return Array.from({ length: n }, (_, j) => ({ tgl: String(n - 1 - j), nilai: Object.fromEntries(a.map((x) => [x.ip, x.per_jam[j]])) }))
+})
+const TUJUAN = { gmail: 'Gmail', outlook: 'Outlook', yahoo: 'Yahoo', relay: 'Relay ke Shiro', lain: 'Lainnya' }
+const urutTujuan = (o) => Object.entries(o || {}).sort((a, b) => b[1] - a[1])
+
+// Email judol
+const jd = computed(() => sp.data.value?.judol || {})
+const jdSemua = computed(() => [...(jd.value.pesan || [])].reverse())
+// belum dicek di atas, lalu yang sudah; masing-masing tetap terbaru dulu
+const jdFormulir = computed(() => jdSemua.value.filter((x) => x.formulir).sort((a, b) => !!a.tinjau - !!b.tinjau))
+const jdBelumDicek = computed(() => jdFormulir.value.filter((x) => !x.tinjau).length)
+const jdEmail = computed(() => jdSemua.value.filter((x) => !x.formulir))
+const jdPesan = computed(() => (tab.value === 'formulir' ? jdFormulir.value : jdEmail.value))
+// Hitungan tahan otomatis di server (judol_periksa): email kuat 1 jam selain spam formulir
+const jdKuatJam = computed(() => {
+  const m = {}
+  const kini = Date.now() / 1000
+  for (const x of jdSemua.value) {
+    if (x.tingkat !== 'kuat' || kini - x.t > 3600 || x.formulir || (x.kategori || []).includes('spam_form')) continue
+    const k = (x.pengirim || x.dari || '?').toLowerCase()
+    m[k] = (m[k] || 0) + 1
+  }
+  return m
+})
+const jdKuat = computed(() => jdPesan.value.filter((x) => x.tingkat === 'kuat').length)
+const jdPengirim = computed(() => {
+  const m = new Map()
+  for (const x of jdPesan.value) {
+    const k = (x.pengirim || x.dari || '?').toLowerCase()
+    const a = m.get(k) || { k, kuat: 0, lemah: 0, kuatJam: jdKuatJam.value[k] || 0, t: 0 }
+    a[x.tingkat] += 1
+    a.t = Math.max(a.t, x.t)
+    m.set(k, a)
+  }
+  return [...m.values()].sort((a, b) => b.kuat - a.kuat || b.lemah - a.lemah)
+})
+const ditahan = (k) => (jd.value.pengirim_tahan || []).includes(k)
+// Tombol "Lihat isi": salinan isi lengkap disimpan rspamd di server (30 hari), dibaca hanya saat diminta
+const isiJudol = reactive({})
+async function lihatIsi(x) {
+  if (isiJudol[x.id]) { delete isiJudol[x.id]; return }
+  isiJudol[x.id] = { muat: true }
+  try {
+    const r = await minta(`/api/servers/judol/isi?server=${encodeURIComponent(terpilih.value.host)}&id=${encodeURIComponent(x.id)}`)
+    isiJudol[x.id] = { data: r.isi }
+  } catch (e) { isiJudol[x.id] = { error: e.message === 'isi_tidak_ada' ? 'Salinan isi tidak ada (lebih dari 30 hari).' : e.message } }
+}
+// Tinjauan tim tab Spam formulir: tanda spam / pesan asli per email, nama + jam
+const OLEH_NILAI = { kampanye: 'pola kampanye', ai: 'AI', waktu: 'batas waktu 30 menit' }
+async function tinjauFormulir(x, nilai) {
+  if (nilai === 'asli' && x.beku && !(await konfirmasi({
+    judul: 'Lepas sebagai pesan asli?',
+    teks: `Email "${x.subjek || '(tanpa subjek)'}" dilepas dari antrean ${terpilih.value.name} dan langsung dikirim ke pemilik situs. Tidak bisa ditarik lagi.`,
+    tombol: 'Lepas & kirim',
+  }))) return
+  sedang[x.id] = true
+  try {
+    const r = await kirim('/api/servers/pantau/judol-tinjau', { server: terpilih.value.host, id: x.id, nilai, oleh: namaAkun.value })
+    lapor(nilai === 'batal' ? 'Tanda dibatalkan.' : nilai === 'spam' ? 'Ditandai sudah dicek: spam.'
+      : `Ditandai sudah dicek: pesan asli${r.dilepas ? ', email dilepas dan dikirim' : ''}.`)
+    await sp.muatUlang()
+  } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sedang[x.id] = false }
+}
+async function aturJudol(perintah, judul, teks, tombol, bahaya = false) {
+  if (!(await konfirmasi({ judul, teks, tombol, kelas: bahaya ? 'bahaya' : '' }))) return
+  sedang.judol = true
+  try {
+    await kirim('/api/servers/pantau/judol', { server: terpilih.value.host, oleh: namaAkun.value, ...perintah })
+    lapor(`${judul.replace(/\?$/, '')}: berhasil. Tercatat di Riwayat tindakan Pantauan Realtime.`)
+    perbarui()
+  } catch (e) { lapor(PESAN[e.message] || e.message, true) } finally { sedang.judol = false }
+}
+const gantiMode = () => (jd.value.mode === 'tahan'
+  ? aturJudol({ mode: 'catat' }, 'Kembali ke mode catat?', `Email judol & sejenis dari ${terpilih.value.name} tetap terkirim, hanya dicatat & dinotif. Pengirim di daftar tahan juga tidak dibekukan lagi.`, 'Mode catat')
+  : aturJudol({ mode: 'tahan' }, 'Aktifkan mode tahan?', `Email berbahaya kuat (≥2 istilah satu kategori, atau 1 penanda uji spammer) dari ${terpilih.value.name} dibekukan di antrean (tidak dihapus, bisa dilepas). Pengirim dengan ≥5 email kuat dalam 1 jam otomatis ditahan.`, 'Mode tahan', true))
+const ubahPengirim = (k, tahan) => aturJudol(tahan ? { tambah: k } : { lepas: k }, `${tahan ? 'Tahan' : 'Lepas'} pengirim ${k}?`,
+  tahan ? `Semua email ${k} berikutnya dibekukan di ${terpilih.value.name} (berlaku di mode tahan) dan antreannya dibekukan sekarang.`
+    : `${k} dikeluarkan dari daftar tahan dan antreannya yang beku dicairkan.`, tahan ? 'Tahan' : 'Lepas', tahan)
+
 const memuat = computed(() => terpilih.value && !sp.data.value && !sp.galat.value)
 </script>
 
@@ -92,9 +207,12 @@ const memuat = computed(() => terpilih.value && !sp.data.value && !sp.galat.valu
         <button v-for="t in [
           { k: 'keluar', label: 'Email keluar' },
           { k: 'masuk', label: 'Email masuk', n: em.tolak?.total },
+          { k: 'ip', label: 'Per IP', n: barisIp.length },
           { k: 'situs', label: 'Spam situs', n: situs.length },
+          { k: 'judol', label: 'Judol & sejenis', n: jdEmail.length },
+          { k: 'formulir', label: 'Spam formulir', n: jdBelumDicek, merah: true },
         ]" :key="t.k" type="button" role="tab" :aria-selected="tab === t.k" :class="{ aktif: tab === t.k }" @click="tab = t.k">
-          {{ t.label }}<span v-if="t.n" class="hitung"> {{ angka(t.n) }}</span>
+          {{ t.label }}<span v-if="t.n" class="hitung" :class="{ teks_bahaya: t.merah && tab !== t.k }" :title="t.merah ? 'Belum dicek' : undefined"> {{ angka(t.n) }}</span>
         </button>
       </div>
       <button v-if="terpilih" type="button" class="tombol garis kecil" :disabled="sp.memuat.value" @click="perbarui">{{ sp.memuat.value ? 'Membaca…' : 'Perbarui' }}</button>
@@ -204,7 +322,142 @@ const memuat = computed(() => terpilih.value && !sp.data.value && !sp.galat.valu
         </div>
       </template>
 
-      <p v-if="em.ada && tab !== 'situs'" class="redup catatan">Log dibaca {{ waktuLalu(em.t) }} ({{ em.cakupan_jam }} jam tercakup, {{ em.detik }} dtk). Data disimpan 5 menit; tekan Perbarui untuk membaca ulang.</p>
+      <!-- Per IP -->
+      <template v-if="tab === 'ip' && em.ada">
+        <p v-if="perkiraan" class="pesan-status bahaya">Log exim {{ terpilih.name }} belum mencatat IP keluar (log_selector tanpa <code>+outgoing_interface</code>).
+          Semua email dihitung ke IP bawaan {{ em.ip_src }}, padahal sebagian bisa keluar lewat IP lain (relay/karantina).</p>
+        <section v-if="seriIp.length" class="kartu">
+          <h2 class="kartu-judul">Email terkirim per IP per jam</h2>
+          <GrafikBatangTumpuk :hari="perJamIp" :seri="seriIp" :format="angka" :format-tanggal="jamLalu" judul="Email terkirim per IP per jam, 24 jam terakhir" satuan="email" satuan-batang="jam" />
+        </section>
+        <section class="kartu">
+          <h2 class="kartu-judul">Email keluar per IP</h2>
+          <p v-if="!barisIp.length" class="redup">Tidak ada email keluar lewat SMTP dalam 24 jam.</p>
+          <div v-else class="tabel-wadah">
+            <table class="tabel">
+              <thead><tr><th scope="col">IP</th><th scope="col" class="kanan">Terkirim</th><th scope="col" class="kanan">Bounce</th><th scope="col" class="kanan">Tunda</th><th scope="col">Tujuan</th><th scope="col">Bounce per tujuan</th></tr></thead>
+              <tbody>
+                <tr v-for="x in barisIp" :key="x.ip">
+                  <td class="putus"><code>{{ x.ip }}</code> <span v-if="peranIp(x.ip)" class="lencana" :class="peranIp(x.ip).kelas">{{ peranIp(x.ip).label }}</span><small class="redup blok">{{ ipFungsi[x.ip]?.fungsi || '—' }}</small><small v-if="ipFungsi[x.ip]?.ptr" class="redup blok">PTR {{ ipFungsi[x.ip].ptr }}</small></td>
+                  <td class="kanan">{{ angka(x.terkirim) }}</td>
+                  <td class="kanan" :class="{ teks_bahaya: rasioBounce(x) >= 10 && x.bounce >= 10 }">{{ angka(x.bounce) }}<small class="redup"> {{ rasioBounce(x) }}%</small></td>
+                  <td class="kanan">{{ angka(x.tunda) }}</td>
+                  <td class="kecil"><span v-for="[k, n] in urutTujuan(x.tujuan)" :key="k" class="blok">{{ TUJUAN[k] || k }} {{ angka(n) }}</span><span v-if="!x.terkirim && !x.bounce && !x.tunda" class="redup">belum mengirim</span></td>
+                  <td class="kecil"><span v-for="[k, n] in urutTujuan(x.bounce_tujuan)" :key="k" class="blok">{{ TUJUAN[k] || k }} {{ angka(n) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="redup catatan">Hanya pengiriman lewat SMTP ke server lain (bukan kotak surat lokal). Bounce merah = ≥10% (min. 10): cek reputasi IP di
+            <RouterLink :to="{ path: '/server/reputasi', query: { s: terpilih?.name } }">Reputasi IP</RouterLink>.</p>
+        </section>
+        <section v-for="x in barisIp.filter((b) => b.alasan.length)" :key="`a-${x.ip}`" class="kartu">
+          <h2 class="kartu-judul">Alasan bounce <code>{{ x.ip }}</code></h2>
+          <ul class="daftar"><li v-for="a in x.alasan" :key="a.k"><span class="putus kecil">{{ a.k }}</span><span>{{ angka(a.n) }}</span></li></ul>
+        </section>
+      </template>
+
+      <!-- Email judol & spam formulir -->
+      <template v-if="tab === 'judol' || tab === 'formulir'">
+        <p v-if="jd.ok === false" class="pesan-status bahaya">Data judol: {{ jd.error }}</p>
+        <p v-else-if="jd.ada === false" class="redup kartu">Penjaga Email Judol belum dipasang di {{ terpilih?.name }} (baru di sanke sejak 7 Des 2026).</p>
+        <template v-else-if="jd.ada">
+          <p v-if="tab === 'formulir'" class="redup kartu">Bot mengisi formulir kontak atau komentar di situs klien, lalu situs mengirim notifikasinya. Pengirim di sini adalah situs korban, bukan akun yang dibobol. Perbaikannya: pasang captcha di formulir situs itu. Tidak masuk lonceng. Tandai tiap email sesudah dibaca; angka di tab = yang belum dicek.</p>
+          <section v-else class="kartu">
+            <h2 class="kartu-judul">Mode: <span class="lencana" :class="jd.mode === 'tahan' ? 'merah' : 'kuning'">{{ jd.mode === 'tahan' ? 'Tahan' : 'Catat' }}</span></h2>
+            <p class="redup">{{ jd.mode === 'tahan'
+              ? 'Email kuat (≥2 istilah satu kategori, atau 1 penanda uji spammer) dibekukan di antrean, dan pengirim dengan ≥5 email kuat dalam 1 jam otomatis ditahan. Tidak ada yang dihapus otomatis.'
+              : 'Email judol & sejenis tetap terkirim, hanya dicatat dan dinotif ke lonceng. Pengirim dengan ≥5 email kuat dalam 1 jam ditandai “akan ditahan”.' }}</p>
+            <button type="button" class="tombol kecil" :class="jd.mode === 'tahan' ? 'garis' : 'bahaya'" :disabled="sedang.judol" @click="gantiMode">
+              {{ jd.mode === 'tahan' ? 'Kembali ke mode catat' : 'Aktifkan mode tahan' }}</button>
+          </section>
+          <div class="ubin">
+            <div class="kartu"><span class="redup">Email terdeteksi 24 jam</span><b>{{ angka(jdPesan.length) }}</b></div>
+            <div class="kartu"><span class="redup">Kuat</span><b :class="{ teks_bahaya: jdKuat }">{{ angka(jdKuat) }}</b></div>
+            <div class="kartu"><span class="redup">Lemah</span><b>{{ angka(jdPesan.length - jdKuat) }}</b></div>
+            <div class="kartu"><span class="redup">Pengirim</span><b>{{ angka(jdPengirim.length) }}</b></div>
+            <div v-if="tab === 'formulir'" class="kartu"><span class="redup">Belum dicek</span><b :class="{ teks_bahaya: jdBelumDicek }">{{ angka(jdBelumDicek) }}</b></div>
+          </div>
+          <section class="kartu">
+            <h2 class="kartu-judul">Per pengirim</h2>
+            <p v-if="!jdPengirim.length && (tab === 'formulir' || !(jd.pengirim_tahan || []).length)" class="redup">{{ tab === 'formulir' ? 'Tidak ada spam formulir' : 'Tidak ada email judol keluar' }} dalam 24 jam.</p>
+            <div v-else class="tabel-wadah">
+              <table class="tabel">
+                <thead><tr><th scope="col">Pengirim</th><th scope="col" class="kanan">Kuat</th><th scope="col" class="kanan">Lemah</th><th scope="col">Terakhir</th><th scope="col">Status</th><th scope="col"><span class="sr">Tindakan</span></th></tr></thead>
+                <tbody>
+                  <tr v-for="x in jdPengirim" :key="x.k">
+                    <td class="putus"><b>{{ x.k }}</b><small class="redup blok">{{ x.k.includes('@') ? 'akun email (SMTP/webmail)' : 'skrip lokal / PHP mail (user DA)' }}</small></td>
+                    <td class="kanan" :class="{ teks_bahaya: x.kuat }">{{ angka(x.kuat) }}</td>
+                    <td class="kanan">{{ angka(x.lemah) }}</td>
+                    <td class="nowrap kecil">{{ waktuLalu(x.t) }}</td>
+                    <td class="kecil"><span v-if="ditahan(x.k)" class="lencana merah">ditahan</span>
+                      <span v-else-if="x.kuatJam >= 5" class="lencana kuning">{{ x.kuatJam }} kuat/jam · {{ jd.mode === 'tahan' ? 'segera ditahan' : 'akan ditahan' }}</span>
+                      <span v-else class="redup">—</span></td>
+                    <td class="kanan"><button type="button" class="tombol garis kecil" :disabled="sedang.judol" @click="ubahPengirim(x.k, !ditahan(x.k))">{{ ditahan(x.k) ? 'Lepas' : 'Tahan' }}</button></td>
+                  </tr>
+                  <tr v-for="k in (tab === 'formulir' ? [] : jd.pengirim_tahan || []).filter((k) => !jdPengirim.some((x) => x.k === k))" :key="`t-${k}`">
+                    <td class="putus"><b>{{ k }}</b></td><td class="kanan">0</td><td class="kanan">0</td><td class="redup">—</td>
+                    <td><span class="lencana merah">ditahan</span></td>
+                    <td class="kanan"><button type="button" class="tombol garis kecil" :disabled="sedang.judol" @click="ubahPengirim(k, false)">Lepas</button></td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </section>
+          <section v-if="jdPesan.length" class="kartu">
+            <h2 class="kartu-judul">Pesan <small class="redup">· {{ angka(Math.min(jdPesan.length, 200)) }} terbaru</small></h2>
+            <ul class="pesan-judol">
+              <li v-for="x in jdPesan.slice(0, 200)" :key="x.id">
+                <div class="baris-atas">
+                  <span class="lencana" :class="x.tingkat === 'kuat' ? 'merah' : 'kuning'">{{ x.tingkat }}</span>
+                  <span v-for="k in x.kategori || ['judol']" :key="k" class="lencana">{{ k }}</span>
+                  <span v-if="tab === 'formulir'" class="lencana" :class="{ spam: 'hijau', asli: 'biru' }[x.tinjau?.v] || 'kuning'">{{ { spam: 'dicek: spam', asli: 'dicek: pesan asli' }[x.tinjau?.v] || 'belum dicek' }}</span>
+                  <b class="putus">{{ x.subjek || '(tanpa subjek)' }}</b>
+                  <span class="redup kecil nowrap">{{ tanggalWaktu(x.t) }}</span>
+                </div>
+                <small class="redup blok">{{ x.pengirim || x.dari }}<template v-if="x.dari && x.dari !== x.pengirim"> · dari {{ x.dari }}</template> · {{ angka(x.rcpt) }} penerima ·
+                  <span :class="{ teks_bahaya: x.beku }">{{ x.beku ? 'beku di antrean' : x.ditahan ? 'ditahan (sudah dilepas/dihapus)' : 'terkirim' }}</span> · <code>{{ x.id }}</code></small>
+                <p class="cuplikan">{{ x.cuplikan }}</p>
+                <small class="redup">Istilah: {{ (x.istilah || []).join(', ') }}</small>
+                <template v-if="tab === 'formulir'">
+                  <small v-if="x.nilai" class="redup">Dinilai otomatis ({{ OLEH_NILAI[x.nilai.oleh] || x.nilai.oleh }}): {{ x.nilai.putusan === 'asli' ? 'pesan asli' : 'spam' }}. {{ x.nilai.alasan }}</small>
+                  <div v-if="x.tinjau" class="tinjau">Dicek {{ x.tinjau.oleh }} · {{ tanggalWaktu(x.tinjau.t) }}
+                    <button type="button" class="tombol garis kecil" :disabled="sedang[x.id]" @click="tinjauFormulir(x, 'batal')">Batalkan tanda</button></div>
+                  <div v-else class="tinjau">
+                    <button type="button" class="tombol garis kecil" :disabled="sedang[x.id]" @click="tinjauFormulir(x, 'spam')">Spam</button>
+                    <button type="button" class="tombol garis kecil" :disabled="sedang[x.id]" @click="tinjauFormulir(x, 'asli')">{{ x.beku ? 'Pesan asli, lepas' : 'Pesan asli' }}</button></div>
+                </template>
+                <div v-if="x.ada_isi || isiJudol[x.id]">
+                  <button type="button" class="tombol garis kecil" :disabled="isiJudol[x.id]?.muat" @click="lihatIsi(x)">
+                    {{ isiJudol[x.id]?.muat ? 'Memuat…' : isiJudol[x.id] ? 'Tutup isi' : 'Lihat isi' }}</button>
+                </div>
+                <p v-if="isiJudol[x.id]?.error" class="pesan-status bahaya">{{ isiJudol[x.id].error }}</p>
+                <div v-else-if="isiJudol[x.id]?.data" class="isi-judol">
+                  <dl>
+                    <template v-for="[k, v] in [['Login', 'user'], ['From', 'from'], ['To', 'to'], ['Reply-To', 'reply_to'], ['Tanggal', 'tanggal'], ['Message-ID', 'message_id'], ['X-Mailer', 'x_mailer'], ['Skrip PHP', 'x_php']]" :key="k">
+                      <template v-if="isiJudol[x.id].data[v]"><dt>{{ k }}</dt><dd class="putus">{{ isiJudol[x.id].data[v] }}</dd></template>
+                    </template>
+                    <template v-if="(isiJudol[x.id].data.rcpt || []).length"><dt>Penerima</dt><dd class="putus">{{ isiJudol[x.id].data.rcpt.join(', ') }}</dd></template>
+                    <template v-if="(isiJudol[x.id].data.lampiran || []).length"><dt>Lampiran</dt><dd class="putus">{{ isiJudol[x.id].data.lampiran.join(', ') }}</dd></template>
+                  </dl>
+                  <template v-for="(b, i) in isiJudol[x.id].data.bagian || []" :key="i">
+                    <small class="redup">Isi ({{ b.jenis === 'html' ? 'HTML, ditampilkan sebagai teks' : 'teks' }})</small>
+                    <pre>{{ b.isi }}</pre>
+                  </template>
+                  <template v-if="(isiJudol[x.id].data.url || []).length">
+                    <small class="redup">Tautan di email (jangan dibuka)</small>
+                    <pre>{{ isiJudol[x.id].data.url.join('\n') }}</pre>
+                  </template>
+                </div>
+              </li>
+            </ul>
+          </section>
+          <p class="redup catatan">Isi email keluar dipindai rspamd di server per kategori: judol (pola Antivirus), phishing, pinjol, obat, dewasa, uji (penanda kiriman uji pelaku sesudah akun dibobol). Kuat = ≥2 istilah dalam satu kategori atau 1 penanda uji; lemah = selain itu.
+            Data {{ waktuLalu(jd.t) }}, disimpan 5 menit. Hapus email beku tetap lewat Pantauan Realtime (bercadangan).</p>
+        </template>
+      </template>
+
+      <p v-if="em.ada && !['situs', 'judol', 'formulir'].includes(tab)" class="redup catatan">Log dibaca {{ waktuLalu(em.t) }} ({{ em.cakupan_jam }} jam tercakup, {{ em.detik }} dtk). Data disimpan 5 menit; tekan Perbarui untuk membaca ulang.</p>
 
       <!-- Spam situs -->
       <section v-if="tab === 'situs'" class="kartu">
@@ -257,6 +510,17 @@ td > .lencana.merah { margin-left: 6px; }
 .daftar { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 13px; }
 .daftar li { display: flex; justify-content: space-between; gap: 10px; }
 .catatan { margin: 8px 0 0; font-size: 12.5px; }
+.pesan-judol { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.pesan-judol li { padding: 10px 12px; border-radius: var(--radius-kecil); background: var(--kartu-2); display: grid; gap: 4px; min-width: 0; }
+.pesan-judol .baris-atas { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.tinjau { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; font-size: 12.5px; }
+.isi-judol { display: grid; gap: 6px; min-width: 0; }
+.isi-judol dl { display: grid; grid-template-columns: max-content 1fr; gap: 2px 10px; margin: 0; font-size: 12.5px; }
+.isi-judol dt { opacity: .7; }
+.isi-judol dd { margin: 0; min-width: 0; }
+.isi-judol pre { margin: 0; max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: 12.5px; padding: 8px 10px; border-radius: var(--radius-kecil); background: var(--kartu); }
+.pesan-judol .baris-atas b { flex: 1; min-width: 0; font-size: 13.5px; }
+.cuplikan { margin: 2px 0; font-size: 13px; color: var(--teks-2); overflow-wrap: anywhere; }
 .nama-saya { display: flex; align-items: center; gap: 8px; font-size: 13px; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 code { font: 12.5px ui-monospace, SFMono-Regular, Consolas, monospace; color: var(--teks); }

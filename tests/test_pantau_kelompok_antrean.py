@@ -14,7 +14,14 @@ assert k('a@b.id', '451 The domain adilnews.com is currently suspended. Try late
 assert k('a@b.id', '421-4.7.28 Gmail has detected an unusual rate of unsolicited mail') == 'rate_limit'
 assert k('a@b.id', 'x R=lookuphost T=remote_smtp defer (Connection timed out)') == 'tak_terjangkau'
 assert k('a@b.id', '550-5.1.1 The email account that you tried to reach does not exist') == 'alamat_salah'
-assert k('a@b.id', '451 Temporary local problem - please try later') == 'lain'
+assert k('a@b.id', '451 Temporary local problem - please try later') == 'tak_terjangkau'
+assert k('a@b.id', 'x@d.my.id R=lookuphost defer: host lookup did not complete') == 'tak_terjangkau'
+assert k('a@b.id', '421-4.7.0 [1.2.3.4 21] Gmail has detected that this message is\\n421-4.7.0 suspicious due to the nature of the content') == 'lain'
+assert k('a@b.id', '421 4.7.0 [TSS04] Messages from 1.2.3.4 temporarily deferred due to unexpected volume') == 'rate_limit'
+assert k('a@b.id', '450-4.2.1 The user you are trying to contact is receiving mail at a rate that prevents') == 'penuh'
+assert k('a@b.id', '451-Sender host (1.2.3.4) not yet authorized to deliver from 451-<a@b.id>') == 'tak_terjangkau'
+assert k('a@b.id', '421-4.7.28 Gmail has detected an unusual rate', True) == 'ditahan'  # exim -Mf tak menulis msglog
+assert k('', '(Connection timed out)', True) == 'bounce'  # bounce frozen exim sendiri
 assert agen['ringkas_alasan']("x@gmail.com R=lookuphost T=remote_smtp defer H=alt4.gmail-smtp-in.l.google.com [1.2.3.4]: "
                               "SMTP error from remote mail server after RCPT TO:<x@gmail.com>: 452-4.2.2 Penuh\\n452-4.2.2 lagi") == '452-4.2.2 Penuh lagi'
 

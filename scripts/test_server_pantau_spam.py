@@ -28,8 +28,15 @@ with open(log, 'w') as f:
     f.write(baris(299, 'H=(x) [5.6.7.9] F=<a@163.com> rejected RCPT <u@asaba.id>: SPF: 5.6.7.9 is not allowed to send mail from 163.com: Please see') + '\n')
     f.write(baris(298, 'H=(x) [5.6.7.9] F=<a@x.com> rejected RCPT <u@boom.com>: Sender verify failed') + '\n')
     f.write(baris(200, 'dovecot_login authenticator failed for (x) [7.7.7.7]: 535 Incorrect authentication data') + '\n')
+    # per IP: baris ber-I= dan tunda tanpa I= (belum tersambung) = SATU baris IP src, bukan kembar
+    f.write(baris(150, '1xOut0-00000001aaa-EEEE => t@gmail.com R=lookuphost T=remote_smtp H=g [1.1.1.1] I=[10.0.0.1] C="250 OK"') + '\n')
+    f.write(baris(140, '1xOut1-00000001aaa-EEEE == t@x.com R=lookuphost T=remote_smtp defer (Connection timed out)') + '\n')
+    # transport lain: tanpa I= ikut IP transport itu (m1 = 10.0.0.2), bukan IP src
+    f.write(baris(130, '1xOut2-00000001aaa-EEEE => t@outlook.com R=lookuphost T=remote_smtp_m1 H=o [2.2.2.2] I=[10.0.0.2] C="250 OK"') + '\n')
+    f.write(baris(120, '1xOut3-00000001aaa-EEEE == t@outlook.com R=lookuphost T=remote_smtp_m1 defer (Connection timed out)') + '\n')
 
 a.antrean = lambda: {'ada': False}
+a.ip_src_bawaan = lambda: '10.0.0.1'
 os.path.exists = lambda p: p in ('/var/log/exim/mainlog', '/var/log/exim/mainlog.1')
 a.os.path.exists = os.path.exists
 asli_open = open
@@ -47,4 +54,6 @@ assert j == {'rbl': 1, 'spf': 1, 'verifikasi_pengirim': 1}, j
 assert r['auth_gagal'] == 1 and r['auth_ip'][0]['k'] == '7.7.7.7'
 assert sum(x[0] for x in r['per_jam']) == 5 and r['per_jam'][-1] == [4, 3], r['per_jam']
 assert r['tolak']['domain'][0]['n'] == 1
+pi = [(x['ip'], x['terkirim'], x['tunda'], x['tercatat']) for x in r['per_ip']]
+assert sorted(pi) == [('10.0.0.1', 1, 1, True), ('10.0.0.2', 1, 1, True)], pi
 print('ok', r['cakupan_jam'], r['tolak']['alasan'])

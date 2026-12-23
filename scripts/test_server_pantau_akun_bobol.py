@@ -1,5 +1,6 @@
 """Uji aksi `akun_bobol` agen pantau dengan mainlog + CSV negara tiruan: python3 scripts/test_server_pantau_akun_bobol.py"""
 import builtins
+import json
 import os
 import sys
 import tempfile
@@ -39,12 +40,28 @@ L.append(baris(150, '1xP0-000000aaa-AA <= pancas@x.com H=(h) [2.2.2.7] P=esmtpsa
 L.append(baris(140, '1xK0-000000aaa-AA <= kecuali@x.com H=(h) [5.5.5.9] P=esmtpsa A=login:kecuali@x.com S=1 T="lemlist SMTP Test"'))
 L.append(baris(130, '1xD0-000000aaa-AA <= dua@x.com H=(h) [5.5.5.8] P=esmtpsa A=login:dua@x.com S=1 T="Halo"'))
 L.append(baris(129, '1xD1-000000aaa-AA <= dua@x.com H=(h) [3.3.3.8] P=esmtpsa A=login:dua@x.com S=1 T="Halo"'))
+for i, akun in enumerate(('fin@a.co.id', 'info@b.com')):  # 1 IP luar, 2 domain, pelan (phishing shiro 10 Des) → bahaya
+    L.append(baris(120 - i, '1xL%d-000000aaa-AA <= %s H=([2.6.6.6]) [2.6.6.6] P=esmtpsa A=plain:%s S=1 T="ING Kundendaten"' % (i, akun, akun)))
+for i, akun in enumerate(('kantor@c.com', 'kantor@d.com')):  # IP Indonesia lintas domain (kantor/agensi) → tidak tertandai
+    L.append(baris(110 - i, '1xM%d-000000aaa-AA <= %s H=(pc) [36.2.2.2] P=esmtpsa A=login:%s S=1 T="Tagihan"' % (i, akun, akun)))
+for i in range(22):  # 1 IP luar, pelan, penerima .de (bukan negara IP JP) → bahaya; asli JP ke .jp/.com → tidak
+    L.append(baris(20000 - i * 400, '1xT%02d-000000aaa-AA <= phish@e.com H=(h) [3.7.7.7] P=esmtpsa A=plain:phish@e.com S=1 T="Hinweis"' % i))
+    L.append(baris(19999 - i * 400, '1xT%02d-000000aaa-AA => kunde%d@web.de R=lookuphost T=remote_smtp' % (i, i)))
+    L.append(baris(20000 - i * 400, '1xJ%02d-000000aaa-AA <= jp@f.com H=(h) [3.8.8.8] P=esmtpsa A=plain:jp@f.com S=1 T="Order"' % i))
+    L.append(baris(19999 - i * 400, '1xJ%02d-000000aaa-AA => mitra%d@toyo.jp R=lookuphost T=remote_smtp' % (i, i)))
+for i in range(41):  # 41 pesan subjek beda dari IP luar, ke .com, <20/jam → bahaya
+    L.append(baris(80000 - i * 600, '1xV%02d-000000aaa-AA <= acak@g.com H=(h) [3.9.9.9] P=esmtpsa A=plain:acak@g.com S=1 T="Rechnung %d"' % (i, i)))
 L.append(baris(100, '1xW0-000000aaa-AA <= web@x.com H=(x.com) [::1] P=esmtpa A=login:web@x.com S=1 T="Invoice"'))
 L.append(baris(30 * 3600, '1xO0-000000aaa-AA <= lama@x.com H=(h) [1.1.1.1] P=esmtpsa A=login:lama@x.com S=1 T="NB1108"'))
 with open(log, 'w') as f:
     f.write('\n'.join(sorted(L)) + '\n')
 
 a.GEO_CSV = geo
+a.RIWAYAT_NEGARA = os.path.join(d, 'vg', 'akun-negara.json')  # jangan tulis /var/lib di mesin uji
+os.makedirs(os.path.dirname(a.RIWAYAT_NEGARA))
+with open(a.RIWAYAT_NEGARA, 'w') as f:  # asli@ sudah biasa dari FR (10 hari lalu); usang@ >30 hari → dibuang
+    json.dump({'asli@x.com': {'FR': [time.time() - 10 * 86400, time.time() - 9 * 86400]},
+               'usang@x.com': {'US': [time.time() - 40 * 86400, time.time() - 35 * 86400]}}, f)
 a.TAHAN = os.path.join(d, 'tahan')
 with open(a.TAHAN, 'w') as f:
     f.write('# komentar\ntertahan@x.com: t=1795900000 kiriman uji\n')
@@ -58,7 +75,11 @@ try:
 finally:
     builtins.open, a.os.path.exists = asli_open, asli_ada
 k = {x['akun']: x for x in r['akun']}
-assert set(k) == {'bobol@x.com', 'limit@x.com', 'uji@x.com', 'sembur@x.com', 'pancas@x.com', 'dua@x.com', 'exopalsu@x.com'}, sorted(k)
+assert set(k) == {'bobol@x.com', 'limit@x.com', 'uji@x.com', 'sembur@x.com', 'pancas@x.com', 'dua@x.com', 'exopalsu@x.com', 'fin@a.co.id', 'info@b.com', 'phish@e.com', 'acak@g.com'}, sorted(k)
+assert k['phish@e.com']['status'] == 'bahaya' and '22/22 penerima ke negara asing' in k['phish@e.com']['alasan'], k['phish@e.com']
+assert k['acak@g.com']['status'] == 'bahaya' and 'subjek hampir semua beda' in k['acak@g.com']['alasan'], k['acak@g.com']
+for akun in ('fin@a.co.id', 'info@b.com'):
+    assert k[akun]['status'] == 'bahaya' and '2 domain berbeda' in k[akun]['alasan'] and k[akun]['ip_luar'] == ['2.6.6.6'], k[akun]
 assert k['bobol@x.com']['status'] == 'bahaya' and '3 negara' in k['bobol@x.com']['alasan'], k['bobol@x.com']
 assert k['limit@x.com']['status'] == 'bahaya' and k['limit@x.com']['ditangani'], k['limit@x.com']
 assert k['uji@x.com']['status'] == 'bahaya' and 'biLLY' in k['uji@x.com']['alasan'], k['uji@x.com']
@@ -66,6 +87,12 @@ assert k['pancas@x.com']['status'] == 'bahaya' and k['pancas@x.com']['ip_luar'] 
 assert k['dua@x.com']['status'] == 'waspada' and '2 negara luar' in k['dua@x.com']['alasan'], k['dua@x.com']
 assert r['tahan'] == [{'akun': 'tertahan@x.com', 't': 1795900000, 'alasan': 'kiriman uji', 'sandi_diganti': None}], r['tahan']
 assert k['sembur@x.com']['status'] == 'bahaya' and '25 pesan/jam' in k['sembur@x.com']['alasan'], k['sembur@x.com']
+nb = {x['akun']: x for x in r['negara_baru']}
+assert 'asli@x.com' not in nb and 'kantor@c.com' not in nb, nb  # FR sudah dikenal; ID tak pernah baru
+assert nb['jp@f.com']['negara'] == {'JP': 22} and nb['jp@f.com']['ip_luar'] == ['3.8.8.8'], nb['jp@f.com']
+assert 'dua@x.com' not in nb  # 2 pesan < NEGARA_BARU_MIN
+riw = json.load(open(a.RIWAYAT_NEGARA))
+assert 'usang@x.com' not in riw and set(riw['asli@x.com']) == {'FR', 'ID'} and 'JP' in riw['jp@f.com'], riw.get('asli@x.com')
 assert r['akun'][-1]['akun'] == 'limit@x.com'  # yang sudah ditangani paling bawah
 assert a.UJI_RE.match('NB1108') and a.UJI_RE.match('35vegzwzstxc5fsm') and not a.UJI_RE.match('Invoice Oktober 2026')
 for s in ('SMTP 8743134', 'SMTP Test - Credential Verified', 'SMTP Test Mail', 'Valid SMTP', 'SMTP Server All', 'Worked -1',

@@ -151,6 +151,7 @@ input[type=checkbox] { width: 18px; min-height: 18px; accent-color: var(--aksen)
 .pesan-status { margin: 8px 0 0; font-size: 13px; color: var(--teks-2); }
 .pesan-status.baik { color: var(--baik); }
 .pesan-status.bahaya { color: var(--bahaya); }
+.pesan-status.waspada { color: var(--waspada); }
 
 /* Tabel data */
 .tabel-wadah { overflow-x: auto; margin: 0 -4px; }
@@ -159,6 +160,7 @@ table.tabel { width: 100%; border-collapse: collapse; font-size: 13.5px; }
 .tabel td { padding: 11px 10px; border-bottom: 1px solid var(--garis); vertical-align: top; }
 .tabel tr:last-child td { border-bottom: 0; }
 .tabel .kecil { display: block; color: var(--teks-3); font-size: 12px; }
+.tabel td.kecil { display: table-cell; } /* sel tetap sel: display block menggeser kolom */
 /* .tabel .kecil untuk teks kecil ikut mengenai .tombol.kecil; tombol isi (latar aksen) tetap teks putih */
 .tabel .tombol.kecil:not(.garis):not(.bahaya):not(.waspada) { color: #fff; }
 .lencana { display: inline-block; padding: 1px 8px; border-radius: 6px; font-size: 11px; font-weight: 700; letter-spacing: .02em; vertical-align: 1px; }

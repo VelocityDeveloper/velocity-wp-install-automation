@@ -31,7 +31,7 @@ def _kunci():
 
 
 def dari_cookie(header_cookie):
-    """{'user','username','nama','sumber'} bila cookie vd_dash sah, selain itu None."""
+    """{'user','username','nama','sumber','peran'} bila cookie vd_dash sah, selain itu None."""
     if not header_cookie:
         return None
     c = SimpleCookie()
@@ -54,14 +54,15 @@ def dari_cookie(header_cookie):
         return None
     vdnet = user.startswith('vdnet:')
     username = user.split(':', 1)[1] if vdnet else user
-    nama = ''
+    nama, peran = '', []
     if vdnet:
         try:
             with open(PROFIL) as f:
-                nama = (json.load(f).get(username) or {}).get('nama') or ''
+                profil = json.load(f).get(username) or {}
+                nama, peran = profil.get('nama') or '', profil.get('peran') or []
         except (OSError, ValueError):
             pass
-    return {'user': user, 'username': username, 'nama': (nama or username)[:40], 'sumber': 'vdnet' if vdnet else 'lokal'}
+    return {'user': user, 'username': username, 'nama': (nama or username)[:40], 'sumber': 'vdnet' if vdnet else 'lokal', 'peran': peran}
 
 
 def pasang_pelaku(handler, batas=1_000_000):

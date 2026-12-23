@@ -4,6 +4,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 from pathlib import Path
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'services'))
@@ -12,6 +13,8 @@ import server_pantau as sp  # noqa: E402
 d = Path(tempfile.mkdtemp())
 sp.DIR, sp.SETELAN, sp.RIWAYAT = d, d / 'setelan.json', d / 'tindakan.jsonl'
 sp.AKUN_OTOMATIS, sp.SANDI, sp.KARANTINA = d / 'akun_otomatis.json', d / 'sandi.jsonl', d / 'karantina.json'
+# waktu relatif: catatan otomasi dipangkas 7 hari saat disimpan, tanggal tetap membuat tes basi (gagal sejak 6 Des 2026)
+T0 = int(time.time()) - 3600
 srv = {'name': 'shiro', 'host': '10.0.0.2'}
 panggil, notif, blokir = [], [], []
 
@@ -25,7 +28,7 @@ sp.pasang(lambda: [srv], None, lambda: 'kunci', lambda p: blokir.append(p['ip'])
           lambda teks, server, kunci: notif.append((server, kunci, teks)))
 sp._agen = agen
 bahaya = {'akun': 'info.pas@pancasona.id', 'status': 'bahaya', 'alasan': 'kiriman uji "SMTP 8743134"', 'pesan': 7, 'ip': 6,
-          'negara': [{'k': 'US', 'n': 5}], 'terakhir': 1795916025, 'ditangani': False, 'ip_luar': ['24.199.90.126', '202.59.194.129']}
+          'negara': [{'k': 'US', 'n': 5}], 'terakhir': T0, 'ditangani': False, 'ip_luar': ['24.199.90.126', '202.59.194.129']}
 waspada = {**bahaya, 'akun': 'dua@x.com', 'status': 'waspada'}
 
 # 1. mode catat: tidak ada aksi agen, 1 notif + 1 riwayat; diulang pada gelombang sama → tidak dobel
@@ -45,10 +48,10 @@ assert 'DITAHAN' in notif[0][2] and [x['akun'] for x in r['tahan']] == [bahaya['
 
 # 3. sudah ditahan → tidak ditahan ulang; sandi diganti sesudah ditahan → lepas otomatis
 panggil.clear()
-t = {'akun': bahaya['akun'], 't': 1795916100, 'alasan': 'x', 'sandi_diganti': None}
+t = {'akun': bahaya['akun'], 't': T0 + 75, 'alasan': 'x', 'sandi_diganti': None}
 r = sp._otomasi_akun(srv, 'k', {'akun': [bahaya], 'tahan': [t]})
 assert panggil == [] and len(r['tahan']) == 1
-r = sp._otomasi_akun(srv, 'k', {'akun': [{**bahaya, 'ditangani': True}], 'tahan': [{**t, 'sandi_diganti': 1795917000}]})
+r = sp._otomasi_akun(srv, 'k', {'akun': [{**bahaya, 'ditangani': True}], 'tahan': [{**t, 'sandi_diganti': T0 + 975}]})
 assert [p['aksi'] for p in panggil] == ['lepas_akun'] and r['tahan'] == [] and 'dilepas' in notif[-1][2], (panggil, notif[-1])
 
 # 4. ganti sandi manual: sandi mudah dibaca, tersimpan 600 + draf berisi sandi
@@ -99,17 +102,24 @@ sp._kirim_support = lambda teks: True
 sp._otomasi_akun(sanke, 'k', {'akun': [{**bahaya, 'akun': 'bobol@sanke.id', 'ditangani': True},
                                        {**bahaya, 'akun': 'phillip@centralautoperkasa.com'}, waspada], 'tahan': []})
 kar = json.loads(sp.KARANTINA.read_text())
-assert list(kar) == ['bobol@sanke.id'] and kar['bobol@sanke.id']['ip'] == '103.103.175.184', kar
+assert list(kar) == ['bobol@sanke.id'] and kar['bobol@sanke.id']['ip'] == '157.66.55.83', kar
 assert kar['bobol@sanke.id']['terakhir'] == bahaya['terakhir']
 assert sp._kunci_karantina('Domain.COM') == '*@domain.com' and sp._kunci_karantina('a b@x') is None
 
-# 8. sinkron: hanya entri ber-IP PTR cocok yang ditulis ke exim; entri >30 hari dibuang
-kirim_isi = []
+# 8. sinkron per server: entri ber-IP PTR cocok ditulis ke exim server itu; sanke (.83 PTR belum cocok) → cadangan shiro .184;
+#    sesudah PTR .83 cocok → pindah ke exim sanke & keluar dari shiro; entri >30 hari dibuang
+kirim_isi, ptr83, berkas = [], [False], {'Sanke': [], 'Shiro': []}  # berkas = isi /etc/exim.vg-ip-karantina tiap server
 def agen_kar(s, key, p, batas=90):
-    assert s['name'] == 'Shiro' and p['aksi'] == 'karantina'
+    assert p['aksi'] == 'karantina'
     if p.get('isi') is not None:
-        kirim_isi.append(p['isi'])
-    return {'ok': True, 'isi': p.get('isi') or [], 'kirim': {'remote_smtp_karantina_relay': {'terkirim': 4, 'gagal': 0, 'tunda': 1}},
+        kirim_isi.append((s['name'], p['isi']))
+        berkas[s['name']] = p['isi']
+    if s['name'] == 'Sanke':
+        assert p['ips'] == ['157.66.55.83'], p
+        return {'ok': True, 'isi': berkas['Sanke'], 'kirim': {'remote_smtp_karantina': {'terkirim': 2, 'gagal': 0, 'tunda': 0}},
+                'pengirim': {'bobol@sanke.id': 2}, 'ip': {'157.66.55.83': {'ptr': 'k3.velocity.ai.id' if ptr83[0] else None, 'cocok': ptr83[0], 'blacklist': []}}}
+    assert p['ips'] == ['103.103.175.185', '103.103.175.184'], p
+    return {'ok': True, 'isi': berkas['Shiro'], 'kirim': {'remote_smtp_karantina_relay': {'terkirim': 4, 'gagal': 0, 'tunda': 1}},
             'pengirim': {'bobol@sanke.id': 4},
             'ip': {'103.103.175.184': {'ptr': 'k2.velocity.ai.id', 'cocok': True, 'blacklist': []},
                    '103.103.175.185': {'ptr': 'farnaz.hutara1.com', 'cocok': False, 'blacklist': []}}}
@@ -119,11 +129,18 @@ kar = json.loads(sp.KARANTINA.read_text())
 kar['lama@sanke.id'] = {**kar['bobol@sanke.id'], 'terakhir': 1}
 sp.KARANTINA.write_text(json.dumps(kar))
 sp.karantina_sinkron('k', paksa=True)
-assert kirim_isi == [[['bobol@sanke.id', '103.103.175.184']]], kirim_isi  # .185 PTR belum cocok → shiro belum dipasang
+assert kirim_isi == [('Shiro', [['bobol@sanke.id', '103.103.175.184']])], kirim_isi  # .185 belum cocok; sanke lewat cadangan
 assert 'lama@sanke.id' not in json.loads(sp.KARANTINA.read_text())
 kk = {x['server']: x for x in sp.karantina_kartu()['server']}
-assert kk['Sanke']['akun'][0]['aktif'] and kk['Sanke']['kirim']['terkirim'] == 4 and kk['Sanke']['pengirim'] == {'bobol@sanke.id': 4}
+assert kk['Sanke']['akun'][0]['aktif'] and kk['Sanke']['cadangan'] == '103.103.175.184' and kk['Sanke']['kirim']['terkirim'] == 6, kk['Sanke']
+assert kk['Sanke']['pengirim'] == {'bobol@sanke.id': 2}
 assert not kk['Shiro']['ptr_cocok'] and not kk['Shiro']['akun'][0]['aktif']
+kirim_isi.clear()
+ptr83[0] = True
+sp.karantina_sinkron('k', paksa=True)
+assert sorted(kirim_isi) == [('Sanke', [['bobol@sanke.id', '157.66.55.83']]), ('Shiro', [])], kirim_isi
+kk = {x['server']: x for x in sp.karantina_kartu()['server']}
+assert kk['Sanke']['akun'][0]['aktif'] and kk['Sanke']['cadangan'] is None and kk['Sanke']['ptr_cocok']
 
 # 9. tombol: lepas, kunci tak sah, server tanpa IP karantina
 assert sp.karantina_aksi({'server': sanke['host'], 'kunci': 'bobol@sanke.id', 'aksi': 'lepas', 'oleh': 'uji'})[1] == 200
