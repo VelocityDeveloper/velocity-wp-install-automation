@@ -33,13 +33,18 @@ const cari = ref('')
 const jenis = ref('')
 const divisi = ref('')
 const buka = ref(null)
-// Per orang / Jenis penggunaan / Sesi terboros jadi tab; tab aktif di URL (?tab=) supaya tautan bisa dibagikan
+// Tiap bagian halaman = satu tab; tab aktif di URL (?tab=) supaya tautan bisa dibagikan
 const TAB = [
+  { kunci: 'batas', label: 'Batas akun' },
+  { kunci: 'harian', label: 'Harian' },
   { kunci: 'orang', label: 'Per orang', ket: 'klik baris untuk rincian' },
   { kunci: 'jenis', label: 'Jenis penggunaan', ket: 'token per hari, klik jenis untuk menyaring' },
   { kunci: 'boros', label: 'Sesi terboros', ket: '10 teratas dalam rentang, dengan tanda kebocoran' },
+  { kunci: 'web', label: 'Per web & lead' },
+  { kunci: 'catatan', label: 'Cara membaca' },
 ]
-const tab = tabUrl('tab', 'orang', { boleh: TAB.map((t) => t.kunci) })
+const tab = tabUrl('tab', 'batas', { boleh: TAB.map((t) => t.kunci) })
+const tabRincian = computed(() => ['orang', 'jenis', 'boros'].includes(tab.value))
 // Dua langganan Claude: semua angka di halaman ini ikut akun yang dipilih (?akun=2). Sesi lama tanpa
 // penanda akun = akun 1 (akun 2 baru dipasang 5 Okt 2026).
 const DAFTAR_AKUN = computed(() => data.value?.akun || [{ kunci: '1', label: 'Claude 1' }, { kunci: '2', label: 'Claude 2' }])
@@ -494,7 +499,47 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       Data token tidak terbaca{{ String(galat.message).startsWith('403') ? ': hanya bisa dibuka dari jaringan kantor atau Tailscale.' : '.' }}
     </p>
 
-    <section class="kartu" aria-labelledby="judul-batas">
+    <div class="tab tab-bagian" role="tablist" aria-label="Bagian halaman">
+      <button v-for="t in TAB" :id="`tab-${t.kunci}`" :key="t.kunci" type="button" role="tab" :aria-selected="tab === t.kunci" :aria-controls="`panel-${t.kunci}`" :class="{ aktif: tab === t.kunci }" @click="tab = t.kunci">{{ t.label }}</button>
+    </div>
+
+    <div v-if="tab === 'batas' || tab === 'harian' || tabRincian" class="saring" role="group" aria-label="Saring">
+      <template v-if="tab !== 'harian'">
+      <div class="segmen" role="radiogroup" aria-label="Rentang waktu">
+        <button v-for="[k, l] in RENTANG" :key="k" type="button" role="radio" :aria-checked="rentang === k" :class="{ aktif: rentang === k }" @click="rentang = k">{{ l }}</button>
+      </div>
+      <select v-if="rentang === 'minggu'" v-model.number="mingguKe" aria-label="Pilih siklus mingguan">
+        <option v-for="m in daftarMinggu" :key="m.k" :value="m.k">{{ m.label }}</option>
+      </select>
+      <span v-if="rentang === 'tanggal'" class="rentang-tanggal">
+        <input v-model="tglDari" type="date" aria-label="Dari tanggal" :max="tglSampai || undefined">
+        <span class="redup">s/d</span>
+        <input v-model="tglSampai" type="date" aria-label="Sampai tanggal" :min="tglDari || undefined">
+      </span>
+      </template>
+      <template v-if="tab !== 'batas'">
+      <select v-model="divisi" aria-label="Saring divisi">
+        <option value="">Semua divisi</option>
+        <option v-for="d in daftarDivisi" :key="d" :value="d">{{ d }}</option>
+      </select>
+      <select v-model="jalur" aria-label="Saring jalur">
+        <option value="">Semua jalur</option>
+        <option v-for="(l, k) in JALUR" :key="k" :value="k">{{ l }}</option>
+      </select>
+      <select v-model="model" aria-label="Saring model">
+        <option value="">Semua model</option>
+        <option v-for="m in daftarModel" :key="m" :value="m">{{ namaModel(m) }}</option>
+      </select>
+      <input v-model="cari" type="search" placeholder="Cari orang…" aria-label="Cari orang" autocomplete="off">
+      <select v-model="jenis" aria-label="Saring jenis penggunaan">
+        <option value="">Semua jenis</option>
+        <option v-for="j in daftarJenis" :key="j.kunci" :value="j.kunci">{{ j.label }}</option>
+      </select>
+      <button v-if="jalur || model || cari || jenis || divisi" type="button" class="reset" @click="jalur = ''; model = ''; cari = ''; jenis = ''; divisi = ''">Reset saringan</button>
+      </template>
+    </div>
+
+    <section v-if="tab === 'batas'" id="panel-batas" class="kartu" role="tabpanel" aria-labelledby="tab-batas">
       <div class="kartu-judul">
         <h2 id="judul-batas" class="judul-info">Batas pemakaian akun
           <Info label="Tentang batas pemakaian">
@@ -562,43 +607,11 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       </template>
     </section>
 
-    <div class="saring" role="group" aria-label="Saring">
-      <div class="segmen" role="radiogroup" aria-label="Rentang waktu">
-        <button v-for="[k, l] in RENTANG" :key="k" type="button" role="radio" :aria-checked="rentang === k" :class="{ aktif: rentang === k }" @click="rentang = k">{{ l }}</button>
-      </div>
-      <select v-if="rentang === 'minggu'" v-model.number="mingguKe" aria-label="Pilih siklus mingguan">
-        <option v-for="m in daftarMinggu" :key="m.k" :value="m.k">{{ m.label }}</option>
-      </select>
-      <span v-if="rentang === 'tanggal'" class="rentang-tanggal">
-        <input v-model="tglDari" type="date" aria-label="Dari tanggal" :max="tglSampai || undefined">
-        <span class="redup">s/d</span>
-        <input v-model="tglSampai" type="date" aria-label="Sampai tanggal" :min="tglDari || undefined">
-      </span>
-      <select v-model="divisi" aria-label="Saring divisi">
-        <option value="">Semua divisi</option>
-        <option v-for="d in daftarDivisi" :key="d" :value="d">{{ d }}</option>
-      </select>
-      <select v-model="jalur" aria-label="Saring jalur">
-        <option value="">Semua jalur</option>
-        <option v-for="(l, k) in JALUR" :key="k" :value="k">{{ l }}</option>
-      </select>
-      <select v-model="model" aria-label="Saring model">
-        <option value="">Semua model</option>
-        <option v-for="m in daftarModel" :key="m" :value="m">{{ namaModel(m) }}</option>
-      </select>
-      <input v-model="cari" type="search" placeholder="Cari orang…" aria-label="Cari orang" autocomplete="off">
-      <select v-model="jenis" aria-label="Saring jenis penggunaan">
-        <option value="">Semua jenis</option>
-        <option v-for="j in daftarJenis" :key="j.kunci" :value="j.kunci">{{ j.label }}</option>
-      </select>
-      <button v-if="jalur || model || cari || jenis || divisi" type="button" class="reset" @click="jalur = ''; model = ''; cari = ''; jenis = ''; divisi = ''">Reset saringan</button>
-    </div>
-
-    <section class="ringkas" aria-label="Ringkasan">
+    <section v-if="tabRincian" class="ringkas" aria-label="Ringkasan">
       <div v-for="[l, n, penuh] in stat" :key="l" class="kartu angka" :title="penuh || null"><span class="redup">{{ l }}</span><b>{{ n == null ? '–' : n }}</b></div>
     </section>
 
-    <section class="kartu" aria-labelledby="judul-harian">
+    <section v-if="tab === 'harian'" id="panel-harian" class="kartu" role="tabpanel" aria-labelledby="tab-harian">
       <div class="kartu-judul">
         <h2 id="judul-harian" class="judul-info">Penggunaan harian
           <Info label="Tentang penggunaan harian"><p>Total token Claude Code per hari (WIB), ikut saringan orang, divisi, jalur, jenis, dan model di atas. Tiga hari tertinggi diberi angka di atas batangnya.</p><p>Rata-rata per hari dalam minggu tidak menghitung hari ini karena belum selesai.</p></Info>
@@ -632,12 +645,9 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       <p v-else class="redup">Memuat…</p>
     </section>
 
-
-    <section class="kartu">
+    <section v-if="tabRincian" class="kartu">
       <div class="kartu-judul">
-        <div class="tab" role="tablist" aria-label="Rincian pemakaian">
-          <button v-for="t in TAB" :id="`tab-${t.kunci}`" :key="t.kunci" type="button" role="tab" :aria-selected="tab === t.kunci" :aria-controls="`panel-${t.kunci}`" :class="{ aktif: tab === t.kunci }" @click="tab = t.kunci">{{ t.label }}</button>
-        </div>
+        <h2>{{ TAB.find((t) => t.kunci === tab).label }}</h2>
         <router-link :to="tautanTab" class="ke-proyek">Per project &amp; alur →</router-link>
         <span class="redup">{{ tab === 'jenis' && ['1', 'kemarin'].includes(rentang) ? 'token per hari (14 hari terakhir), klik jenis untuk menyaring' : TAB.find((t) => t.kunci === tab).ket }}</span>
       </div>
@@ -790,9 +800,9 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       </div>
     </section>
 
-    <TokenPerWeb :akun="akun" :acuan="dataAcuan" />
+    <TokenPerWeb v-if="tab === 'web'" id="panel-web" role="tabpanel" aria-labelledby="tab-web" :akun="akun" :acuan="dataAcuan" />
 
-    <section class="kartu catatan">
+    <section v-if="tab === 'catatan'" id="panel-catatan" class="kartu catatan" role="tabpanel" aria-labelledby="tab-catatan">
       <h2>Cara membaca</h2>
       <ul>
         <li><b>Cache baca</b> paling besar tapi paling murah: konteks yang dipakai ulang tiap panggilan. <b>Input + cache tulis</b> dan <b>output</b> yang paling berat untuk kuota.</li>
@@ -925,6 +935,12 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
 .akun-installer .titik.kuning { background: var(--waspada); }
 .email-akun { font-size: 11.5px; font-weight: 500; opacity: .75; }
 .tab button:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
+/* Tab bagian: garis bawah, supaya beda dari tab akun (pil) di atasnya */
+.tab-bagian { gap: 0 4px; padding: 0; border-radius: 0; background: transparent; border-bottom: 1px solid var(--garis); }
+.tab-bagian button { padding: 10px 14px; border-radius: 0; border-bottom: 3px solid transparent; margin-bottom: -1px; }
+.tab-bagian button:hover { color: var(--teks); }
+.tab-bagian button.aktif { background: transparent; color: var(--aksen-terang); border-bottom-color: var(--aksen-terang); }
+.tab-bagian button:focus-visible { outline-offset: -2px; }
 .jalur-persen { color: var(--teks-3); font-size: 12px; }
 .sesi-kepala { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .sesi-kepala h3 { margin: 0; }
