@@ -43,11 +43,12 @@ const tab = tabUrl('tab', 'orang', { boleh: TAB.map((t) => t.kunci) })
 // Dua langganan Claude: semua angka di halaman ini ikut akun yang dipilih (?akun=2). Sesi lama tanpa
 // penanda akun = akun 1 (akun 2 baru dipasang 5 Okt 2026).
 const DAFTAR_AKUN = computed(() => data.value?.akun || [{ kunci: '1', label: 'Claude 1' }, { kunci: '2', label: 'Claude 2' }])
-const akun = tabUrl('akun', '1', { boleh: ['1', '2', 'gemini', 'gpt', 'cc', 'cc-2', 'cc-3', 'deepseek'] })
+const akun = tabUrl('akun', '1', { boleh: ['1', '2', 'claude-minipc', 'gemini', 'gpt', 'cc', 'cc-2', 'cc-3', 'deepseek', 'openai-api'] })
 // Tab langganan AI lain di sebelah Claude 1/2 (data /brain/kuota-ai.json); koneksi tanpa data kuota (mis. kunci mati) tidak dijadikan tab
-const LABEL_LAIN = { gemini: 'Gemini', gpt: 'GPT', cc: 'Command Code Toro', deepseek: 'DeepSeek' }
+const LABEL_LAIN = { 'claude-minipc': 'Claude mini PC', gemini: 'Gemini', gpt: 'GPT langganan', deepseek: 'DeepSeek API', 'openai-api': 'GPT API' }
 // 2 Des 2026: DeepSeek = API bayar per token (saldo), bukan kuota persen → tab tetap muncul lewat 'saldo'/'harian'
-const TAB_LAIN = computed(() => (kuotaLain.value?.penyedia || []).filter((p) => p.kuota?.length || p.saldo != null || p.harian)
+// 9 Des 2026 (Toro): tab 'cc' (Command Code akun Toro) dihapus, sudah tak dipakai
+const TAB_LAIN = computed(() => (kuotaLain.value?.penyedia || []).filter((p) => p.kunci !== 'cc').filter((p) => p.kuota?.length || p.saldo != null || p.harian)
   .map((p) => ({ kunci: p.kunci, label: LABEL_LAIN[p.kunci] || p.nama, email: p.akun, p })))
 const akunClaude = computed(() => akun.value === '1' || akun.value === '2')
 const penyediaAktif = computed(() => TAB_LAIN.value.find((t) => t.kunci === akun.value)?.p || null)
@@ -391,17 +392,16 @@ const sisaWaktu = (reset) => {
   return j >= 24 ? `${Math.floor(j / 24)} hari ${j % 24} jam` : j ? `${j} jam ${m} mnt` : `${m} mnt`
 }
 const jamReset = (reset) => reset ? new Date(reset * 1000).toLocaleString('id-ID', { weekday: 'short', day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '-'
-// Perkiraan jatah mingguan habis: laju kenaikan persen 7 hari dalam 24 jam terakhir (jendela mingguan yang sama), diteruskan linear.
+// Perkiraan jatah mingguan habis: rata-rata per hari sejak reset (bukan 24 jam terakhir), diteruskan linear.
 const prakiraanHabis = computed(() => {
   const m = limit.value?.mingguan
   if (!m?.reset) return null
-  const kini = Date.now() / 1000, kunci = Math.round(m.reset / 3600)
-  const t = (limit.value.riwayat || []).filter((r) => r.minggu && r.t >= kini - 86400 && Math.round(r.minggu.reset / 3600) === kunci)
-  if (t.length < 2 || t[t.length - 1].t - t[0].t < 3600) return null
-  const laju = (t[t.length - 1].minggu.persen - t[0].minggu.persen) / (t[t.length - 1].t - t[0].t) // poin per detik
-  if (laju <= 0) return { lewat: false, teks: 'Tidak ada pemakaian 24 jam terakhir, jatah cukup sampai reset.' }
+  const kini = Date.now() / 1000
+  // minimal dibagi 1 hari, supaya pemakaian di jam-jam pertama sesudah reset tidak melonjakkan perkiraan
+  const laju = m.persen / Math.max(86400, kini - (m.reset - 7 * 86400)) // poin per detik
+  if (!(laju > 0)) return { lewat: false, teks: 'Belum ada pemakaian sejak reset, jatah cukup sampai reset.' }
   const habis = kini + Math.max(0, 100 - m.persen) / laju
-  const dasar = `Laju 24 jam terakhir ±${Math.round(laju * 86400)}%/hari`
+  const dasar = `Rata-rata sejak reset ±${Math.round(laju * 86400)}%/hari`
   return habis < m.reset
     ? { lewat: true, teks: `${dasar} → perkiraan habis ${jamReset(habis)} (${sisaWaktu(habis)} lagi), sebelum reset.` }
     : { lewat: false, teks: `${dasar} → jatah cukup sampai reset.` }
@@ -814,7 +814,7 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
       <div class="kartu-judul">
         <h2 id="judul-kuota-lain" class="judul-info">{{ penyediaAktif?.saldo != null ? 'Saldo & pemakaian' : 'Batas pemakaian' }} {{ penyediaAktif?.nama || '' }}
           <Info label="Tentang kuota ini">
-            <p>Gemini dibaca dari Antigravity (akun Google AI Pro) di mini PC; OpenAI Codex dan Command Code dari panel ai.nglorok.com. Diperbarui tiap 5 menit. Persen = bagian yang sudah terpakai. Rincian token per orang hanya ada untuk Claude.</p>
+            <p>Claude mini PC = langganan Claude Code di mini PC (akun Toro), angka resmi /usage dari Anthropic. Gemini dibaca dari Antigravity (akun Google AI Pro) di mini PC; OpenAI Codex dan Command Code dari panel ai.nglorok.com. Diperbarui tiap 5 menit. Persen = bagian yang sudah terpakai. Rincian token per orang hanya ada untuk Claude.</p>
             <p v-if="penyediaAktif?.lewat">Sumber: {{ penyediaAktif.lewat }}.</p>
           </Info>
         </h2>
@@ -848,6 +848,31 @@ const namaModel = (m) => m.replace(/^claude-/, '').replace(/-\d{8}$/, '')
           <p class="kecil redup">Model: <template v-for="(m, i) in penyediaAktif.per_model" :key="m.model">{{ i ? ' · ' : '' }}{{ m.model }} {{ usdDs(m.usd) }} ({{ angka(m.minta) }}×)</template><template v-if="!penyediaAktif.per_model?.length">–</template>.
             Harga per 1 jt token (jam sibuk 08–11 &amp; 13–17 WIB Senin–Jumat; di luar itu separuh): Flash hit US$0,006 · miss US$0,30 · output US$1,20; Pro hit US$0,044 · miss US$1,32 · output US$3,96.
             DeepSeek tidak punya API riwayat pemakaian, jadi tabel dari catatan robot uji; bila "terpakai menurut saldo" jauh lebih besar, kunci dipakai di tempat lain.</p>
+        </template>
+        <template v-else-if="penyediaAktif.kunci === 'openai-api'">
+          <div class="ringkas ds-ringkas">
+            <div class="angka batas-item"><span class="kecil">Saldo sekarang</span><b>{{ usdDs(penyediaAktif.saldo) }}</b><span class="kecil">{{ rpDs(penyediaAktif.saldo) }} · dari isi ulang {{ usdDs(penyediaAktif.isi_ulang) }}</span></div>
+            <div class="angka batas-item"><span class="kecil">Terpakai sejak kunci dibuat{{ penyediaAktif.resmi ? ' (resmi OpenAI)' : '' }}</span><b>{{ usdDs(penyediaAktif.terpakai_saldo) }}</b><span class="kecil">{{ rpDs(penyediaAktif.terpakai_saldo) }} · {{ angka(penyediaAktif.total?.minta) }} permintaan · {{ angka(penyediaAktif.total?.gambar) }} gambar</span></div>
+            <div class="angka batas-item"><span class="kecil">Hari ini</span><b>{{ usdDs(penyediaAktif.harian?.[0]?.usd || 0) }}</b><span class="kecil">{{ rpDs(penyediaAktif.harian?.[0]?.usd || 0) }} · {{ penyediaAktif.harian?.[0]?.tanggal || '–' }}</span></div>
+            <div class="angka batas-item"><span class="kecil">Jatah Claude</span><b>0%</b><span class="kecil">dibayar saldo OpenAI, bukan langganan Claude</span></div>
+          </div>
+          <div class="tabel-wadah">
+            <table class="tabel">
+              <thead><tr><th>Tanggal (WIB)</th><th class="kanan">Permintaan</th><th class="kanan">Gambar</th><th class="kanan">Input</th><th class="kanan">Output</th><th class="kanan">Biaya</th></tr></thead>
+              <tbody>
+                <tr v-if="!penyediaAktif.harian?.length"><td colspan="6" class="redup">Belum ada pemakaian tercatat (30 hari terakhir).</td></tr>
+                <tr v-for="h in penyediaAktif.harian" :key="h.tanggal">
+                  <td>{{ h.tanggal }}</td><td class="kanan">{{ angka(h.minta) }}</td><td class="kanan">{{ angka(h.gambar) }}</td>
+                  <td class="kanan" :title="angka(h.masuk)">{{ pendek(h.masuk) }}</td><td class="kanan" :title="angka(h.keluar)">{{ pendek(h.keluar) }}</td>
+                  <td class="kanan"><b>{{ usdDs(h.usd) }}</b><span class="rupiah">{{ rpDs(h.usd) }}</span></td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+          <p class="kecil redup">Pemakai: <template v-for="(m, i) in penyediaAktif.per_pemakai" :key="m.pemakai">{{ i ? ' · ' : '' }}{{ m.pemakai }} {{ usdDs(m.usd) }} ({{ angka(m.minta) }}×)</template><template v-if="!penyediaAktif.per_pemakai?.length">–</template>.
+            Model: <template v-for="(m, i) in penyediaAktif.per_model" :key="m.model">{{ i ? ' · ' : '' }}{{ m.model }} {{ usdDs(m.usd) }}</template><template v-if="!penyediaAktif.per_model?.length">–</template>.
+            <template v-if="penyediaAktif.resmi">Biaya resmi OpenAI 30 hari (per hari UTC = 07.00–07.00 WIB): <template v-for="(h, i) in penyediaAktif.resmi_per_hari" :key="h.tanggal">{{ i ? ' · ' : '' }}{{ h.tanggal }} {{ usdDs(h.usd) }}</template>. Per kunci API: <template v-for="(k, i) in penyediaAktif.resmi_per_kunci" :key="k.kunci">{{ i ? ' · ' : '' }}{{ k.kunci }} {{ usdDs(k.usd) }}</template>. Tabel di atas = catatan mini PC per hari WIB.</template>
+            Saldo = angka halaman Billing OpenAI yang terakhir dicocokkan<template v-if="penyediaAktif.patokan"> (US${{ penyediaAktif.patokan.usd }}, {{ new Date(penyediaAktif.patokan.t * 1000).toLocaleString('id-ID', { dateStyle: 'medium', timeStyle: 'short' }) }})</template> dikurangi biaya yang tercatat di mini PC sesudahnya, karena OpenAI tidak menyediakan saldo lewat API (hanya biaya).</p>
         </template>
         <div v-else class="batas">
           <div v-for="q in penyediaAktif.kuota" :key="q.nama" class="batas-item">
