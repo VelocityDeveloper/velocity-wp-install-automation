@@ -250,9 +250,10 @@ def cek(p):
         if not d.get('include') and not d.get('aturan') and cocok(net, d['ip']):
             hasil['allow'].append(d)
     hasil['ignore'] = any(cocok(net, b.split('#')[0].strip()) for b in baris_data('/etc/csf/csf.ignore'))
+    hasil['ipset'] = di_ipset(net)
     # Blokir aktif di iptables/ipset (termasuk dari daftar Include/negara yang tidak ada di csf.deny)
     _, g = jalan(['csf', '-g', str(net.network_address) if net.num_addresses == 1 else p['ip']], 30)
-    hasil['terblokir_aktif'] = bool(re.search(r'Set:chain_DENY|DROP|DENY', g)) and 'chain_ALLOW' not in g
+    hasil['terblokir_aktif'] = bool(re.search(r'Set:chain_DENY|DROP|DENY', g) or hasil['ipset']) and 'chain_ALLOW' not in g
     hasil['ip_kantor'] = cocok(net, ip_kantor() or '')
     return hasil
 
@@ -292,11 +293,26 @@ def blokir(p):
     return {'ok': kode == 0, 'keluaran': keluar.strip()[-400:], 'cek': cek(p)}
 
 
+def set_ipset(net):
+    """Set blokir sementara VelocityGuard (25 Des, menggantikan csf.tempban untuk masa > 1 jam); belum dipasang → test gagal, dilewati."""
+    return 'vg_tempban' if net.version == 4 else 'vg_tempban6'
+
+
+def di_ipset(net):
+    try:
+        return net.num_addresses == 1 and jalan(['ipset', 'test', set_ipset(net), str(net.network_address)], 10)[0] == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
 def lepas(p):
     k1, o1 = jalan(['csf', '-dr', p['ip']])
     k2, o2 = jalan(['csf', '-tr', p['ip']])
+    net = jaringan(p['ip'])
+    if di_ipset(net):
+        o2 += jalan(['ipset', 'del', set_ipset(net), str(net.network_address)], 10)[1]
     hasil = cek(p)
-    return {'ok': not hasil['deny'] and not hasil['sementara'], 'keluaran': (o1 + o2).strip()[-400:], 'cek': hasil}
+    return {'ok': not hasil['deny'] and not hasil['sementara'] and not hasil['ipset'], 'keluaran': (o1 + o2).strip()[-400:], 'cek': hasil}
 
 
 def izinkan(p):

@@ -48,6 +48,16 @@ KUNCI_CSF = ('DENY_IP_LIMIT', 'DENY_TEMP_IP_LIMIT', 'LF_IPSET', 'LF_TRIGGER', 'L
              'LF_POP3D', 'LF_IMAPD', 'LF_MODSEC', 'MODSEC_LOG', 'TESTING')
 RE_BARIS_WAF = re.compile(r'^(?:\[(\w{3} \w{3} +\d+ [\d:.]+ \d{4})\] \[(?:\S*:)?error\] |(\d{4}/\d\d/\d\d [\d:]+) \[\w+\] \d+#\d+: (?:\*\d+ )?)'
                           r'\[client (\S+)\] ModSecurity: (Access denied|Warning).*?\[id "(77\d{5})"\]')
+# Ditolak WAF tanpa blokir IP: IP rumahan/CGNAT, IP bersama Meta/OpenAI/Perplexity. Baris nolog tetap tertulis "Access denied" di
+# libmodsecurity v3 (nginx) → wajib dikecualikan di sini. Setiap aturan baru deny+nolog di waf/velocity-waf.conf.in ditambahkan juga
+# (24 Des: 7700261/263/265-267 terlewat, ±3.570 IP terblokir 24 jam di sanke+shiro). 77007xx = judi.
+TANPA_BLOKIR = ('7700104', '7700107', '7700108', '7700109', '7700113', '7700114', '7700116', '7700118', '7700215', '7700216',
+                '7700223', '7700224', '7700257', '7700258', '7700259', '7700260', '7700261', '7700263', '7700265', '7700266', '7700267')
+# Blokir sementara di ipset (vg_tempban): penanda dibuat SESUDAH ipset aktif & teruji di server itu. Ada penanda → masa di CSF maks.
+# 1 jam, masa asli per pemicu ditulis ke IPSET_DURASI untuk skrip BLOCK_REPORT. Tanpa penanda → perilaku lama.
+IPSET_PENANDA = '/etc/csf/velocityguard-ipset.aktif'
+IPSET_DURASI = '/etc/csf/velocityguard-ipset-durasi.json'
+IPSET_MAKS_CSF = 3600
 BULAN = {b: i + 1 for i, b in enumerate(('Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'))}
 
 
@@ -90,11 +100,15 @@ def kelompok(rid):
     return 'eksploit'
 
 
-def blok_perl(aturan, slot, sidik):
-    """aturan: {kunci: {'aktif', 'ambang', 'durasi'}} → teks blok untuk regex.custom.pm (durasi 1 = permanen di CSF)."""
+def blok_perl(aturan, slot, sidik, maks=None):
+    """aturan: {kunci: {'aktif', 'ambang', 'durasi'}} → teks blok untuk regex.custom.pm (durasi 1 = permanen di CSF).
+    maks: batas masa di CSF bila masa asli dipegang ipset (durasi permanen tidak diubah)."""
     def ret(k, teks):
         a = aturan[k]
-        return 'return ("%s (id:$id) dari", $ip, "vwaf%s", "%d", "", "%d", "0")' % (teks, k, int(a['ambang']), int(a['durasi']))
+        durasi = int(a['durasi'])
+        if maks and durasi > 1:
+            durasi = min(durasi, maks)
+        return 'return ("%s (id:$id) dari", $ip, "vwaf%s", "%d", "", "%d", "0")' % (teks, k, int(a['ambang']), durasi)
     cabang = []
     for k, cocok, teks in (('login', "$id =~ /^77005/", 'Velocity WAF brute force login'),
                            ('crawler', "$id eq '7700102'", 'Velocity WAF crawler SEO'),
@@ -112,9 +126,7 @@ def blok_perl(aturan, slot, sidik):
         '\tif (($globlogs{%s}{$lgfile}) and ($line =~ /^(?:\\[[^\\]]+\\] \\[(?:\\S*:)?error\\] |\\d{4}\\/\\d\\d\\/\\d\\d [\\d:]+ \\[\\w+\\] \\d+#\\d+: (?:\\*\\d+ )?)\\[client (\\S+)\\] ModSecurity: Access denied with code \\S+ .*?\\[id "(77\\d{5})"\\].*?\\[tag "velocity-waf"\\]/)) {' % slot,
         '\t\tmy ($ip, $id) = ($1, $2);',
         '\t\t$ip =~ s/^::ffff://;',
-        # Aturan nolog (7700108/109/216/223/224/257-260) tetap tertulis "Access denied" di libmodsecurity v3 (nginx: sanke, atha)
-        # → dikecualikan di sini juga (26 Okt: uji 7700224 memblokir IP penguji 24 jam di atha & sanke).
-        '\t\treturn 0 if $id =~ /^(?:77007\\d\\d|7700104|7700107|7700108|7700109|7700118|7700215|7700216|7700223|7700224|7700257|7700258|7700259|7700260)$/;',
+        '\t\treturn 0 if $id =~ /^(?:77007\\d\\d|%s)$/;' % '|'.join(TANPA_BLOKIR),
     ] + cabang + ['\t\t' + akhir, '\t}', SELESAI])
 
 
@@ -174,7 +186,7 @@ def simulasi(aturan, interval):
                     continue
                 mode[m.group(4)] += 1
                 rid = m.group(5)
-                if rid in ('7700104', '7700105', '7700107', '7700108', '7700109', '7700118', '7700215', '7700216', '7700223', '7700224', '7700257', '7700258', '7700259', '7700260') or rid.startswith('77006') or rid.startswith('77007'):
+                if rid == '7700105' or rid in TANPA_BLOKIR or rid.startswith('77006') or rid.startswith('77007'):
                     continue  # 77006 hanya dicatat; 77007 judi: Googlebot ikut mengakses link spam; 7700107 Meta: IP dipakai pratinjau FB/WA; 7700215 page/N artikel: IP residensial; 7700104/7700118 bot AI pencarian: IP dipakai juga ChatGPT-User/Perplexity-User
                 per.setdefault(kelompok(rid), {}).setdefault(m.group(3), []).append(t)
     hasil = {}
@@ -258,7 +270,7 @@ def status(p):
     out = {'ok': True, 'csf': csf, 'deny': sumber_deny(), 'blok': dict(blok, slot_ok=slot_ok),
            'lfd_aktif': jalan(['systemctl', 'is-active', 'lfd'], 15)[1].strip() == 'active',
            'waf_log': any(glob.glob(x) for x in WAF_LOG.split()), 'cpguard': cpguard_24j(),
-           'velocity_waf': mode_waf()}
+           'velocity_waf': mode_waf(), 'ipset': os.path.isfile(IPSET_PENANDA)}
     if p.get('aturan'):
         out['simulasi'] = simulasi(p['aturan'], interval)
     return out
@@ -326,7 +338,12 @@ def ubah(p, pasang):
         slot = pilih_slot(conf, blok)
         if not slot:
             return {'ok': False, 'error': 'slot_custom_log_penuh'}
-        teks_blok = blok_perl(p['aturan'], slot, p['sidik'])
+        maks = IPSET_MAKS_CSF if os.path.isfile(IPSET_PENANDA) else None
+        teks_blok = blok_perl(p['aturan'], slot, p['sidik'], maks)
+        if maks:
+            with open(IPSET_DURASI + '.baru', 'w') as f:
+                json.dump({'vwaf' + k: int(a['durasi']) for k, a in p['aturan'].items()}, f)
+            os.rename(IPSET_DURASI + '.baru', IPSET_DURASI)
         i = RE_BATAS_EDIT.search(regex_baru).start()
         # Sisipkan tepat sebelum baris "# Do not edit beyond this point" (di dalam sub custom_line, sebelum return 0)
         awal_baris = regex_baru.rfind('\n', 0, regex_baru.rfind('\n', 0, i)) + 1
