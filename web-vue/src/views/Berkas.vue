@@ -8,6 +8,7 @@ import { useRoute, useRouter } from 'vue-router'
 import Ikon from '../components/Ikon.vue'
 import Dialog from '../components/Dialog.vue'
 import EditorKode from '../components/EditorKode.vue'
+import DokDiagram from '../components/laravel/DokDiagram.vue'
 import { konfirmasi } from '../konfirmasi.js'
 import { kirim, minta, ukuranBerkas, tanggalWaktu } from '../api.js'
 
@@ -187,7 +188,17 @@ function klikEntri(e) {
 // ---- editor teks ----
 const editor = reactive({ buka: false, path: '', isi: '', asli: '', waktu: null, memuat: false, proses: false, galat: '' })
 const berubah = computed(() => editor.isi !== editor.asli)
+const EKS_MD = /\.(md|markdown)$/i
+const pratinjau = ref(false)
+// Tautan relatif di dokumen akan memindahkan halaman dashboard dan membuang suntingan; hanya tautan luar yang dibuka, di tab baru
+function klikPratinjau(ev) {
+  const a = ev.target.closest('a[href]')
+  if (!a) return
+  ev.preventDefault()
+  if (/^(https?:|mailto:)/i.test(a.getAttribute('href'))) window.open(a.href, '_blank', 'noopener')
+}
 async function bukaEditor(p) {
+  pratinjau.value = false
   Object.assign(editor, { buka: true, path: p, isi: '', asli: '', waktu: null, memuat: true, proses: false, galat: '' })
   try {
     const r = await minta(`/api/fm/baca?path=${encodeURIComponent(p)}`)
@@ -538,10 +549,20 @@ const ikonEntri = (e) => (e.jenis === 'folder' ? 'berkas' : e.link ? 'tautan' : 
     <Dialog :buka="editor.buka" :judul="`${berubah ? '● ' : ''}${editor.path}`" lebar="1200px" @tutup="tutupEditor">
       <div class="editor">
         <p v-if="editor.memuat" class="redup">Membuka…</p>
-        <EditorKode v-else :key="editor.path" v-model="editor.isi" :nama="editor.path" @simpan="simpanEditor()" />
+        <template v-else>
+          <div v-if="EKS_MD.test(editor.path)" class="segmen" role="group" aria-label="Tampilan berkas Markdown">
+            <button type="button" :class="{ aktif: !pratinjau }" :aria-pressed="!pratinjau" @click="pratinjau = false">Edit</button>
+            <button type="button" :class="{ aktif: pratinjau }" :aria-pressed="pratinjau" @click="pratinjau = true">Pratinjau</button>
+          </div>
+          <!-- v-show: riwayat undo & posisi kursor editor tetap ada saat bolak-balik -->
+          <EditorKode v-show="!pratinjau" :key="editor.path" v-model="editor.isi" :nama="editor.path" @simpan="simpanEditor()" />
+          <div v-if="pratinjau" class="pratinjau-md" tabindex="0" role="region" aria-label="Pratinjau Markdown" @click="klikPratinjau">
+            <DokDiagram :md="editor.isi" />
+          </div>
+        </template>
         <p v-if="editor.galat" class="pesan-status bahaya" role="alert">{{ editor.galat }}</p>
         <div class="aksi-dialog">
-          <span class="redup info-editor">{{ editor.isi.split('\n').length }} baris · Ctrl+S simpan</span>
+          <span class="redup info-editor">{{ editor.isi.split('\n').length }} baris<template v-if="!pratinjau"> · Ctrl+S simpan</template></span>
           <a class="tombol garis" :href="urlUnduh(editor.path)" download>Unduh</a>
           <button type="button" class="tombol garis" @click="tutupEditor">Tutup</button>
           <button type="button" class="tombol" :disabled="!berubah || editor.proses" @click="simpanEditor()">{{ editor.proses ? 'Menyimpan…' : berubah ? 'Simpan' : 'Tersimpan' }}</button>
@@ -555,9 +576,9 @@ const ikonEntri = (e) => (e.jenis === 'folder' ? 'berkas' : e.link ? 'tautan' : 
 .halaman { display: grid; gap: 18px; min-width: 0; }
 .disk { margin: 0; }
 .segmen { display: inline-flex; padding: 3px; border: 1px solid var(--garis); border-radius: var(--radius-kecil); background: var(--panel); }
-.segmen a { color: var(--teks-2); padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
-.segmen a:hover { color: var(--teks-kuat); }
-.segmen a.aktif { background: var(--aksen); color: #fff; }
+.segmen a, .segmen button { border: 0; background: none; font-family: inherit; cursor: pointer; color: var(--teks-2); padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
+.segmen a:hover, .segmen button:hover { color: var(--teks-kuat); }
+.segmen a.aktif, .segmen button.aktif { background: var(--aksen); color: #fff; }
 .segmen a:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
 .peringatan { margin: 0; padding: 12px 14px; border-radius: var(--radius-kecil); border: 1px solid var(--waspada); background: rgba(232, 181, 74, .1); color: var(--teks); font-size: 14px; }
 .peringatan a { color: var(--aksen-terang); }
@@ -627,6 +648,11 @@ code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .editor .aksi-dialog { margin-top: 4px; align-items: center; }
 .editor .aksi-dialog a { display: inline-flex; align-items: center; text-decoration: none; }
 .info-editor { margin-right: auto; }
+.editor .segmen { justify-self: start; }
+.pratinjau-md { height: 66vh; min-height: 320px; overflow-y: auto; padding: 14px 18px; border: 1px solid var(--garis); border-radius: 10px; }
+.pratinjau-md :deep(pre) { overflow-x: auto; padding: 12px 14px; border-radius: 10px; background: var(--kartu-2); }
+.pratinjau-md :deep(pre code) { padding: 0; background: none; }
+.pratinjau-md :deep(img) { max-width: 100%; }
 @media (max-width: 700px) {
   .sembunyi-hp { display: none; }
   .cari { width: 100%; }
