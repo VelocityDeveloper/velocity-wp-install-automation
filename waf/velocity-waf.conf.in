@@ -36,7 +36,9 @@ SecRule REQUEST_HEADERS:User-Agent "@pmFromFile @DIR@/bot-jahat.txt" \
 # 23 Des 2026: pemindai/scraper bernama yang memakai proxy rumahan atau ratusan IP cloud sekali pakai (CMS-Security-Auditor mengaku
 # "authorized self-check" tapi datang dari 42 IP ±25 negara, menebak halaman login; DefaultsExposed 337 IP AWS ke ±570 domain/server;
 # GeedoShopProductFinder ±3,3 rb/hari halaman produk). Ukur sanke+shiro 24 jam: 0 pengunjung asli. nolog: IP rumahan/cloud tak diblokir CSF.
-@SEO@SecRule REQUEST_HEADERS:User-Agent "@pm cms-security-auditor wp-safe-scanner defaultsexposed geedoshopproductfinder websitebusinessscanner go_infrastructure_fetch_cache go-url-categorizer ant-html/" \
+# 23 Des 2026 malam (Ketua): Lucky-WordPress-News + Sorter-Aggregator = alat penyerang yang login memakai sandi WP bocor lewat proxy.
+# 24 Des 2026: + ForestEngine (±4.100 req/hari, ±290 IP cloud, beranda ±4.200 situs), AI-Ark-site-check (±38 IP AWS), en-micro (pemindai teknologi).
+@SEO@SecRule REQUEST_HEADERS:User-Agent "@pm cms-security-auditor wp-safe-scanner defaultsexposed geedoshopproductfinder websitebusinessscanner go_infrastructure_fetch_cache go-url-categorizer ant-html/ lucky-wordpress-news sorter-aggregator forestengine ai-ark-site-check en-micro/" \
 @SEO@    "id:7700263,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Pemindai/scraper lewat proxy (tanpa blokir IP)'"
 # 16 Des 2026: armada scraper berita 45 IP Google Cloud (35.206/16, 35.208/15) dengan UA Chrome 131 Windows persis ini,
 # ±140 rb request/hari di Sanke (±32% bloranews) + ±56 rb di Shiro, lolos karena UA mirip browser. Ukur Sanke: 140 rb dari
@@ -66,9 +68,31 @@ SecRule SERVER_NAME "@rx ^(www\.)?okemov\.com$" \
 # Windows persis ini, hanya halaman /product/<slug>/ dengan referer /katalog/, TIDAK pernah memuat aset (0 dari 810 hari ini);
 # pengunjung asli situs ini Chrome 156/142 memuat aset. UA ini sama dengan catatanfaktanews → hanya situs ini. nolog: IP rumahan.
 # 23 Des 2026: satriasoewoko.com pola sama (352 IP, ±90 req/mnt, 0 aset dari 948) → ikut aturan ini.
-SecRule SERVER_NAME "@rx ^(www\.)?(sadhanatennis|satriasoewoko)\.com$" \
-    "id:7700261,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (sadhanatennis, satriasoewoko)',chain"
+# 24 Des 2026 sore: + ntbnews, haideecare, lampada-lighting: UA sama, ratusan IP, URL sekali-sekali, 4 aset dari ±10 rb.
+SecRule SERVER_NAME "@rx ^(www\.)?(sadhanatennis|satriasoewoko|detikposkalimantan|kantorbesi|lintasnews24|r-d-t-ratudunianews|ntbnews|haideecare|lampada-lighting|sulbatur)\.com$" \
+    "id:7700261,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Scraper UA Chrome 152 (situs terdaftar)',chain"
     SecRule REQUEST_HEADERS:User-Agent "@streq mozilla/5.0 (windows nt 10.0; win64; x64) applewebkit/537.36 (khtml, like gecko) chrome/152.0.0.0 safari/537.36" "t:none,t:lowercase"
+# 24 Des 2026: + kantorbesi (3.740 req, 188 IP), lintasnews24 (2.533, 89 IP), r-d-t-ratudunianews (520, 43 IP): pola sama, 0 aset.
+# 24 Des 2026: jagoanelektrik.com lumpuh oleh botnet 5.883 IP (7.819 req, 97% putus 499) ke /brand/<merek>/page/N/, UA berputar,
+# tanpa referer atau mengaku dari google.com. Pengunjung asli membuka halaman N dari dalam situs (referer situs) = tetap lolos.
+SecRule SERVER_NAME "@rx ^(www\.)?jagoanelektrik\.com$" \
+    "id:7700266,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Botnet halaman merek tanpa referer (jagoanelektrik)',chain"
+    SecRule REQUEST_FILENAME "@rx ^/brand/[^/]+/page/[0-9]+/?$" "t:none,t:lowercase,chain"
+        SecRule &REQUEST_HEADERS:Referer "@eq 0" "chain"
+            SecRule REQUEST_HEADERS:User-Agent "!@pm googlebot bingbot applebot yandexbot" "t:none,t:lowercase"
+SecRule SERVER_NAME "@rx ^(www\.)?jagoanelektrik\.com$" \
+    "id:7700267,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Botnet halaman merek referer luar (jagoanelektrik)',chain"
+    SecRule REQUEST_FILENAME "@rx ^/brand/[^/]+/page/[0-9]+/?$" "t:none,t:lowercase,chain"
+        SecRule REQUEST_HEADERS:Referer "!@rx ^https?://(www\.)?jagoanelektrik\.com(/|$)" "t:none,t:lowercase,chain"
+            SecRule REQUEST_HEADERS:User-Agent "!@pm googlebot bingbot applebot yandexbot" "t:none,t:lowercase"
+# 24 Des 2026: kalimantansmart.info diserbu proxy 06.00-08.30 (5.507 req 499, 3.614 IP, HTTP/1.1, tanpa referer,
+# UA berputar, putus sebelum dijawab; akun kena OOM). Browser asli memakai HTTP/2. nolog: ribuan IP, CSF percuma.
+SecRule SERVER_NAME "@rx ^(www\.)?kalimantansmart\.info$" \
+    "id:7700265,phase:1,t:none,t:lowercase,@AKSI429@,nolog,noauditlog,tag:'velocity-waf',tag:'bot',msg:'Velocity WAF - Botnet HTTP/1.1 tanpa referer (kalimantansmart)',chain"
+    SecRule REQUEST_PROTOCOL "@streq HTTP/1.1" "chain"
+        SecRule &REQUEST_HEADERS:Referer "@eq 0" "chain"
+            SecRule REQUEST_HEADERS:User-Agent "@beginsWith mozilla/" "t:none,t:lowercase,chain"
+                SecRule REQUEST_HEADERS:User-Agent "!@pm bot compatible facebookexternalhit whatsapp" "t:none,t:lowercase"
 # Crawler AI Meta: IP-nya dipakai bersama facebookexternalhit (pratinjau link FB/WA) → hanya ditolak di WAF,
 # id terpisah agar tidak dihitung Brute Force (blokir IP CSF akan mematikan pratinjau share).
 # 13 Nov: + meta-webindexer/meta-externalads (crawler indeks/iklan Meta, ±16 rb request PHP/hari lolos di sanke).
@@ -223,6 +247,12 @@ SecRule ARGS_NAMES "@streq podlove_image_cache_url" \
 # Unggahan .php langsung sudah ditangani CRS 933110. Antivirus: VD.Upload.EkstensiGanda / VD.PHP.DalamGambar.
 SecRule FILES|FILES_NAMES "@rx \.(?:php\d?|phtml|pht|phar|phps|shtml)(?:[\x00\s_~-]|%00)*\.(?:[\w-]+\.)*(?:ico|png|jpe?g|gif|webp|bmp|avif|svg|txt|pdf)$" \
     "id:7700225,phase:2,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Unggahan berkas berekstensi ganda .php*.jpg'"
+# 23 Des 2026: Elementor Pro <=4.2.1 unggah berkas tanpa login lewat formulir (CVE-2026-32475, sedang dipakai menyerang). Hanya situs yang
+# versinya masih rentan; tak satu pun formulirnya ber-kolom unggah. Formulir tanpa lampiran tetap jalan. Cabut domain sesudah versi >=4.2.2.
+SecRule SERVER_NAME "@rx ^(?:www\.)?(?:yapertigpm\.org|radartempo\.com|(?:journey\.)?solusiunggulmanajemen\.com)$" \
+    "id:7700264,phase:2,t:none,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Unggah berkas lewat formulir Elementor Pro (CVE-2026-32475)',chain"
+    SecRule FILES "@rx ." "t:none,chain"
+    SecRule ARGS "@contains elementor_pro_forms_send_form" "t:none,t:lowercase"
 SecRule REQUEST_FILENAME "@rx /\.[^/]+\.php\d?$" \
     "id:7700211,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Berkas PHP tersembunyi'"
 # URL berisi /wp-content/uploads/ ≥3 kali (scraper rusak membaca srcset)
@@ -311,6 +341,12 @@ SecRule REQUEST_FILENAME "@rx /wp-json/+poly[a-z0-9]*-[a-z0-9-]*/v\d+(?:/|$)" \
     "id:7700223,phase:1,t:none,t:urlDecodeUni,t:normalizePath,t:lowercase,@AKSI403@,nolog,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - REST backdoor poly*-*/v1 (wp-pup-plugin, tanpa log)'"
 SecRule ARGS:/^rest[^a-z0-9]route$/ "@rx ^/*poly[a-z0-9]*-[a-z0-9-]*/v\d+(?:/|$)" \
     "id:7700224,phase:2,t:none,t:urlDecodeUni,t:removeWhitespace,t:lowercase,@AKSI403@,nolog,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - REST backdoor poly*-*/v1 via rest_route (wp-pup-plugin, tanpa log)'"
+
+# 24 Des 2026: pencari folder cadangan (HEAD /2017, /BACKUP, /wp-old…) berganti-ganti IP dengan satu UA Chrome 96 Linux.
+# Ukur log Sanke+Shiro: 27 IP, seluruh request ber-UA ini HEAD. Pakai log supaya LFD ikut memblokir IP-nya.
+SecRule REQUEST_METHOD "@streq HEAD" \
+    "id:7700268,phase:1,t:none,@AKSI403@,log,noauditlog,tag:'velocity-waf',tag:'eksploit',msg:'Velocity WAF - Pemindai folder cadangan (HEAD, UA Chrome 96 Linux)',chain"
+    SecRule REQUEST_HEADERS:User-Agent "@streq Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/96.0.4664.45 Safari/537.36" "t:none"
 
 # ---- 3. Traversal, wrapper PHP, null byte ----
 SecRule REQUEST_URI_RAW "@rx %00" \

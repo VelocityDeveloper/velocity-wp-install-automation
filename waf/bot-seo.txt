@@ -197,3 +197,17 @@ mapindexbot
 domainscope/
 domainintel/
 intelx.io_bot
+crawlpro
+companydirectorybot
+whiskancebot
+# 24 Des 2026: pengumpul data bisnis/prospek, 1-3 IP pusat data, 0 pengunjung asli (ukur sanke+shiro 24 jam).
+dyonysosradar
+plainappsoutreachbot
+schooldirectorybot
+cartographerbot
+leadforge/
+flautreach
+domainriskbot
+engagemiibot
+trakariaprospection
+restaurantscrawler
