@@ -551,8 +551,8 @@ const ikonEntri = (e) => (e.jenis === 'folder' ? 'berkas' : e.link ? 'tautan' : 
         <p v-if="editor.memuat" class="redup">Membuka…</p>
         <template v-else>
           <div v-if="EKS_MD.test(editor.path)" class="segmen" role="group" aria-label="Tampilan berkas Markdown">
-            <button type="button" :class="{ aktif: !pratinjau }" :aria-pressed="!pratinjau" @click="pratinjau = false">Edit</button>
-            <button type="button" :class="{ aktif: pratinjau }" :aria-pressed="pratinjau" @click="pratinjau = true">Pratinjau</button>
+            <button type="button" :class="{ aktif: !pratinjau }" :aria-pressed="!pratinjau" aria-label="Edit" title="Edit" @click="pratinjau = false"><Ikon nama="pensil" :ukuran="18" /></button>
+            <button type="button" :class="{ aktif: pratinjau }" :aria-pressed="pratinjau" aria-label="Pratinjau" title="Pratinjau" @click="pratinjau = true"><Ikon nama="mata" :ukuran="18" /></button>
           </div>
           <!-- v-show: riwayat undo & posisi kursor editor tetap ada saat bolak-balik -->
           <EditorKode v-show="!pratinjau" :key="editor.path" v-model="editor.isi" :nama="editor.path" @simpan="simpanEditor()" />
@@ -579,7 +579,7 @@ const ikonEntri = (e) => (e.jenis === 'folder' ? 'berkas' : e.link ? 'tautan' : 
 .segmen a, .segmen button { border: 0; background: none; font-family: inherit; cursor: pointer; color: var(--teks-2); padding: 7px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; text-decoration: none; }
 .segmen a:hover, .segmen button:hover { color: var(--teks-kuat); }
 .segmen a.aktif, .segmen button.aktif { background: var(--aksen); color: #fff; }
-.segmen a:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
+.segmen a:focus-visible, .segmen button:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
 .peringatan { margin: 0; padding: 12px 14px; border-radius: var(--radius-kecil); border: 1px solid var(--waspada); background: rgba(232, 181, 74, .1); color: var(--teks); font-size: 14px; }
 .peringatan a { color: var(--aksen-terang); }
 .kartu { min-width: 0; display: grid; gap: 12px; transition: box-shadow .15s; }
@@ -648,7 +648,8 @@ code { font: 12px ui-monospace, SFMono-Regular, Consolas, monospace; }
 .editor .aksi-dialog { margin-top: 4px; align-items: center; }
 .editor .aksi-dialog a { display: inline-flex; align-items: center; text-decoration: none; }
 .info-editor { margin-right: auto; }
-.editor .segmen { justify-self: start; }
+.editor .segmen { justify-self: end; }
+.editor .segmen button { display: grid; place-items: center; }
 .pratinjau-md { height: 66vh; min-height: 320px; overflow-y: auto; padding: 14px 18px; border: 1px solid var(--garis); border-radius: 10px; }
 .pratinjau-md :deep(pre) { overflow-x: auto; padding: 12px 14px; border-radius: 10px; background: var(--kartu-2); }
 .pratinjau-md :deep(pre code) { padding: 0; background: none; }
