@@ -21,10 +21,13 @@ import re
 import subprocess
 import threading
 import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+
+import cms_tangani
 
 AGEN = Path(__file__).resolve().parent.parent / 'scripts' / 'server_cms_agent.py'
 AGEN_PERBAIKI = AGEN.with_name('server_cms_perbaiki.py')
@@ -35,6 +38,9 @@ HASIL_DIR = CMS_DIR / 'hasil'
 VULN_DIR = CMS_DIR / 'vuln'
 RIWAYAT = CMS_DIR / 'riwayat.jsonl'
 VULN_TTL = 86400
+LUAR = VULN_DIR / 'luar.json'  # {'plugin/slug': [epoch, bool]} — tidak ada di wordpress.org
+LUAR_TTL = 7 * 86400
+DOMAIN_EXP = CMS_DIR / 'domain-exp.json'  # domain yang terakhir diketahui exp; dipakai saat DNS gagal dijawab
 API = 'https://www.wpvulnerability.net'
 UA = 'Mozilla/5.0 (X11; Linux x86_64) VelocityDashboard/1.0 (+https://velocitydeveloper.com)'
 BATAS_SSH = 900
@@ -187,6 +193,79 @@ def vuln(jenis, slug):
     return daftar, info
 
 
+def tak_ada_di_wporg(jenis, slug):
+    """True bila slug tak dikenal wordpress.org (premium/kustom), False bila ada atau ditutup, None bila gagal dicek."""
+    url = f"https://api.wordpress.org/{jenis}s/info/1.2/?action={jenis}_information&request[slug]={urllib.parse.quote(slug)}"
+    try:
+        try:
+            d = _ambil_json(url)
+        except urllib.error.HTTPError as e:  # tak ada & ditutup sama-sama HTTP 404 + JSON error
+            d = json.loads(e.read())
+    except Exception:  # noqa: BLE001
+        return None
+    galat = str(d.get('error') or '').lower() if isinstance(d, dict) else None
+    return True if galat and 'not found' in galat else False if galat in ('', 'closed') else None
+
+
+def luar_wporg(komponen):
+    """{(jenis, slug)} yang tidak ada di wordpress.org; cache disk 7 hari, gagal dicek → tidak ditandai."""
+    try:
+        simpan = json.loads(LUAR.read_text())
+    except (OSError, ValueError):
+        simpan = {}
+    batas = time.time() - LUAR_TTL
+    perlu = [k for k in komponen if simpan.get('/'.join(k), [0])[0] < batas]
+    with ThreadPoolExecutor(PEKERJA_API) as ex:
+        for k, luar in zip(perlu, ex.map(lambda k: tak_ada_di_wporg(*k), perlu)):
+            if luar is not None:
+                simpan['/'.join(k)] = [int(time.time()), luar]
+    if perlu:
+        LUAR.parent.mkdir(parents=True, exist_ok=True)
+        tmp = LUAR.with_suffix('.tmp')
+        tmp.write_text(json.dumps(simpan, separators=(',', ':')))
+        tmp.replace(LUAR)
+    return {k for k in komponen if simpan.get('/'.join(k), [0, False])[1]}
+
+
+_ZONA_REGISTRY = re.compile(r'^([a-z0-9-]+|(ac|biz|co|desa|go|mil|my|net|or|ponpes|sch|web)\.id)\.$')
+
+
+def nx_registry(jawaban):
+    """Jawaban dig: NXDOMAIN yang datang dari zona registry (com., co.id.) = domainnya sendiri tak ada lagi;
+    NXDOMAIN dari zona domain itu sendiri hanya berarti subdomainnya belum dibuat."""
+    soa = re.search(r'^([^;\s]\S*)\s+\d+\s+IN\s+SOA\s', jawaban, re.M)
+    return 'status: NXDOMAIN' in jawaban and bool(soa and _ZONA_REGISTRY.match(soa.group(1).lower()))
+
+
+def domain_exp(domain):
+    """Domain hilang dari registry (habis masa aktif, dilepas, atau ditahan registrar). None bila tak terjawab."""
+    try:
+        jawaban = subprocess.run(['dig', '+time=3', '+tries=2', '@8.8.8.8', '-t', 'NS', '-q', domain],
+                                 capture_output=True, text=True, timeout=15, check=False).stdout
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    return nx_registry(jawaban) if re.search(r'status: (NOERROR|NXDOMAIN)', jawaban) else None
+
+
+def domain_habis(domain):
+    """{domain} yang exp. DNS tak terjawab → pakai keadaan terakhir, supaya gangguan DNS sesaat tak mengubah hitungan
+    dan tak mengirim Telegram 'kerentanan baru' palsu."""
+    try:
+        lama = set(json.loads(DOMAIN_EXP.read_text()))
+    except (OSError, ValueError):
+        lama = set()
+    with ThreadPoolExecutor(12) as ex:
+        hasil = dict(zip(domain, ex.map(domain_exp, domain)))
+    habis = {d for d, x in hasil.items() if x or (x is None and d in lama)}
+    baru = (lama - set(domain)) | habis
+    if baru != lama:
+        DOMAIN_EXP.parent.mkdir(parents=True, exist_ok=True)
+        tmp = DOMAIN_EXP.with_suffix('.tmp')
+        tmp.write_text(json.dumps(sorted(baru)))
+        tmp.replace(DOMAIN_EXP)
+    return habis
+
+
 def versi_wp_terbaru():
     berkas = VULN_DIR / 'core-terbaru.json'
     try:
@@ -272,25 +351,36 @@ def _cocokkan(job, inv):
             temuan.append({'jenis': jenis, 'slug': slug, 'nama': nama, 'versi': versi, 'id': [v['id'] for v in kena],
                            'ditutup': info.get('ditutup') and jenis != 'core', 'alasan_tutup': info.get('alasan_tutup')})
         s['temuan'] = temuan
+    # Catatan untuk situs bertemuan: kenapa Perbaiki tak akan berhasil/tak perlu (plugin luar wordpress.org, domain exp)
+    luar = luar_wporg({(t['jenis'], t['slug']) for s in situs for t in s['temuan']
+                       if t['id'] and t['jenis'] != 'core' and not t['ditutup']})
+    habis = domain_habis(sorted({s['domain'] for s in situs if s['temuan']}))
+    for s in situs:
+        s['domain_exp'] = s['domain'] in habis
+        for t in s['temuan']:
+            t['luar'] = (t['jenis'], t['slug']) in luar
     return situs, kamus, galat
 
 
 def _ringkas(data):
+    """Angka per server. Rentan & tingkatnya hanya situs berdomain aktif; yang domainnya exp dihitung di 'domain_exp'."""
     kamus = data.get('kerentanan') or {}
     out = {'situs': 0, 'rentan': 0, 'kritis': 0, 'tinggi': 0, 'sedang': 0, 'rendah': 0, 'tidak_diketahui': 0,
-           'kerentanan': 0, 'inti_usang': 0, 'ditutup': 0, 'cpg_rentan': 0, 'inti_hilang': 0}
+           'kerentanan': 0, 'inti_usang': 0, 'ditutup': 0, 'cpg_rentan': 0, 'inti_hilang': 0, 'domain_exp': 0}
     terbaru = urai_versi(data.get('wp_terbaru'))
     for s in data.get('situs') or []:
         out['situs'] += 1
         ids = [i for t in s.get('temuan', []) for i in t['id']]
-        if ids:
+        if ids and s.get('domain_exp'):
+            out['domain_exp'] += 1
+        elif ids:
             out['rentan'] += 1
             tk = [kamus.get(i, {}).get('tingkat', 'tidak_diketahui') for i in ids]
             for nama in ('kritis', 'tinggi', 'sedang', 'rendah', 'tidak_diketahui'):
                 if nama in tk:
                     out[nama] += 1
                     break
-        out['kerentanan'] += len(ids)
+        out['kerentanan'] += 0 if s.get('domain_exp') else len(ids)
         out['ditutup'] += sum(1 for t in s.get('temuan', []) if t.get('ditutup'))
         if terbaru and (urai_versi(s['versi']) or ()) < terbaru:
             out['inti_usang'] += 1
@@ -343,6 +433,7 @@ def _kerja(job, servers, key):
             tmp.write_text(json.dumps(data, separators=(',', ':')))
             tmp.replace(HASIL_DIR / f"{srv['host']}.json")
             hasil.append({'host': srv['host'], 'server': srv['name'], 'ok': True, **data['ringkas']})
+            cms_tangani.sesudah_scan(srv['host'], punya, job['mulai'], not galat, kamus)
             if job.get('jadwal'):
                 _notif_baru(srv['name'], lama, data)
         job.update(status='selesai', selesai=int(time.time()), hasil=hasil, galat_api=len(galat))
@@ -364,11 +455,11 @@ def _kerja(job, servers, key):
 
 
 def _kritis(data):
-    """{(path, slug, id): (domain, nama, versi, tingkat, judul)} untuk kerentanan kritis/tinggi."""
+    """{(path, slug, id): (domain, nama, versi, tingkat, judul)} untuk kerentanan kritis/tinggi di situs berdomain aktif."""
     kamus = (data or {}).get('kerentanan') or {}
     out = {}
     for s in (data or {}).get('situs') or []:
-        for t in s.get('temuan', []):
+        for t in [] if s.get('domain_exp') else s.get('temuan', []):
             for i in t['id']:
                 v = kamus.get(i, {})
                 if v.get('tingkat') in ('kritis', 'tinggi'):
@@ -537,7 +628,7 @@ def _rencana(data, user, minta):
     return out[:MAKS_PERBAIKI]
 
 
-def _gabung_akun(job, srv, user, inv):
+def _gabung_akun(job, srv, user, inv, mulai):
     """Ganti baris situs `user` di hasil server dengan hasil scan ulang akun itu, lalu hitung ulang ringkasan."""
     baru, kamus_baru, galat = _cocokkan(job, {'situs': inv['situs']})
     # Tanpa kunci tambahan: job berjalan (scan/perbaiki) selalu hanya satu, jadi berkas hasil tak ditulis bersamaan
@@ -554,6 +645,7 @@ def _gabung_akun(job, srv, user, inv):
     tmp = HASIL_DIR / f".{srv['host']}.tmp"
     tmp.write_text(json.dumps(data, separators=(',', ':')))
     tmp.replace(HASIL_DIR / f"{srv['host']}.json")
+    cms_tangani.sesudah_scan(srv['host'], baru, mulai, not galat, kamus_baru)
     return data, galat
 
 
@@ -589,10 +681,11 @@ def _kerja_perbaiki(job, srv, key, rencana):
             job['error'] = (akhir or {}).get('error') or ((galat_ssh or '').strip().splitlines() or [f'exit_{proses.returncode}'])[-1][:200]
         # Scan ulang akun itu walau sebagian gagal, agar status di halaman sesuai keadaan sebenarnya
         job['kemajuan'] = {'tahap': 'inventaris', 'ke': 0, 'dari': 1}
+        mulai = int(time.time())
         inv = _inventaris(srv, key, user)
         if not inv.get('ok'):
             raise RuntimeError(f"scan ulang gagal: {inv.get('error')}")
-        data, galat = _gabung_akun(job, srv, user, inv)
+        data, galat = _gabung_akun(job, srv, user, inv, mulai)
         sisa = [s for s in data['situs'] if s.get('user') == user]
         job.update(status='gagal' if job.get('error') else 'selesai', selesai=int(time.time()), galat_api=len(galat),
                    hasil=[{'host': srv['host'], 'server': srv['name'], 'ok': True, **data['ringkas']}],
@@ -606,10 +699,11 @@ def _kerja_akun(job, srv, key):
     user = job['user']
     try:
         job['kemajuan'] = {'tahap': 'inventaris', 'ke': 0, 'dari': 1}
+        mulai = int(time.time())
         inv = _inventaris(srv, key, user)
         if not inv.get('ok'):
             raise RuntimeError(f"scan akun gagal: {inv.get('error')}")
-        data, galat = _gabung_akun(job, srv, user, inv)
+        data, galat = _gabung_akun(job, srv, user, inv, mulai)
         sisa = [s for s in data['situs'] if s.get('user') == user]
         job.update(status='selesai', selesai=int(time.time()), galat_api=len(galat),
                    hasil=[{'host': srv['host'], 'server': srv['name'], 'ok': True, **data['ringkas']}],
@@ -681,7 +775,8 @@ def perbaiki_cek(payload):
 
 
 def perbaiki_mulai(payload):
-    """POST /api/servers/cms/perbaiki {server, user, situs: [{path, plugin:[slug], tema:[slug], core}], oleh}."""
+    """POST /api/servers/cms/perbaiki {server, user, situs: [{path, plugin:[slug], tema:[slug], core}], oleh, paksa?}.
+    Situsnya otomatis ditandai dikerjakan `oleh`; dipegang orang lain → 409 kecuali paksa (dialog sudah dikonfirmasi)."""
     oleh = re.sub(r'[^\w .-]', '', str(payload.get('oleh') or ''))[:40].strip()
     if not oleh:
         return {'error': 'invalid_oleh'}, 400
@@ -696,6 +791,9 @@ def perbaiki_mulai(payload):
                 j['status'] == 'berjalan' and j.get('jenis') == 'perbaiki' and j['target'] == srv['host'] and j.get('user') == user
                 for j in _job.values()):
             return {'error': 'akun_sedang_diperbaiki'}, 409
+    bentrok = cms_tangani.ambil(srv['host'], [r['path'] for r in rencana], oleh, paksa=payload.get('paksa') is True)
+    if bentrok:
+        return {'error': 'sedang_ditangani', 'bentrok': bentrok}, 409
     job = {'id': _id(), 'jenis': 'perbaiki', 'mulai': int(time.time()), 'oleh': oleh,
            'target': srv['host'], 'server': [srv['name']], 'user': user, 'rencana': rencana, 'situs': []}
     _jalan_atau_antre(job, _kerja_perbaiki, (srv, key, rencana))

@@ -47,6 +47,10 @@ const PESAN = {
   path_tidak_sah: 'Path situs tidak sah.',
   wp_config_tidak_terbaca: 'wp-config.php tidak terbaca.',
   cadangan_db_gagal: 'Cadangan database gagal — situs tidak diubah.',
+  sedang_ditangani: 'Situs ini baru saja diambil orang lain. Lihat kolom Penanganan, lalu ulangi bila memang perlu diambil alih.',
+  bukan_pemegang: 'Situs ini sudah tidak Anda pegang (lewat 24 jam, diambil alih, atau dibuka lagi oleh scan). Ambil dulu.',
+  alasan_wajib: 'Isi alasannya dulu.',
+  tidak_rentan: 'Situs ini tidak punya kerentanan menurut scan terakhir.',
   akun_disuspend: 'Akun hosting sedang disuspend (database terkunci) — tidak dikerjakan.',
 }
 const pesanGalat = (e) => PESAN[e] || e || 'gagal'
@@ -63,6 +67,9 @@ const TINGKAT = {
 }
 const tk = (t) => TINGKAT[t] || TINGKAT.tidak_diketahui
 const JENIS = { core: 'Inti WP', plugin: 'Plugin', theme: 'Tema' }
+// Catatan per situs/komponen, diisi backend saat scan (hanya situs yang punya temuan)
+const KET_EXP = 'Domain tidak ada lagi di registry (masa aktif habis, dilepas, atau ditahan registrar). Situs tidak bisa dibuka publik — pastikan domain diperpanjang dulu sebelum memperbaiki.'
+const KET_LUAR = 'Bukan dari wordpress.org (premium/kustom). Perlu lisensi aktif di situs atau paket resmi untuk memperbarui.'
 
 function tingkatServer(s) {
   const r = s.ringkas
@@ -103,6 +110,9 @@ async function aturJadwal(nilai) {
     Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true })
     return
   }
+  // 25 Des: scan Sanke mati karena salah klik → mematikan wajib lewat modal
+  if (!nilai && !(await konfirmasi({ judul: `Matikan scan harian ${terpilih.value.name}?`, kelas: 'bahaya', tombol: 'Ya, matikan',
+    teks: `Mulai pukul ${cms.data.value?.jam_jadwal} ${terpilih.value.name} tidak lagi di-scan otomatis: kerentanan baru tidak terdeteksi, tidak ada peringatan Telegram, dan status penanganan tidak diperbarui. Dicatat atas nama ${oleh.value.trim()}.` }))) return
   proses.value = true
   try {
     const r = await kirim('/api/servers/cms/jadwal', { server: terpilih.value.host, harian: nilai, oleh: oleh.value.trim() })
@@ -216,6 +226,56 @@ watch(() => [terpilih.value?.host, terpilih.value?.diambil, terpilih.value?.dipe
 }, { immediate: true })
 watch(pilih, () => { cari.value = ''; filter.value = 'rentan'; buka.value = new Set(); bukaKomp.value = '' })
 
+// ---- Penanganan: siapa sedang mengerjakan situs ini (services/cms_tangani.py; dipakai juga sesi Claude lewat cms-tangani) ----
+const TANGANI = {
+  belum: { label: 'Belum ditangani', kelas: 'abu' },
+  dikerjakan: { label: 'Dikerjakan', kelas: 'biru' },
+  menunggu: { label: 'Menunggu', kelas: 'kuning' },
+  selesai: { label: 'Selesai', kelas: 'hijau' },
+  tidak_bisa: { label: 'Tidak bisa', kelas: 'merah' },
+}
+const tanganiData = ref({}) // host → {path: {status, oleh, t, alasan, riwayat}}
+const simpanTangani = (host, peta) => { tanganiData.value = { ...tanganiData.value, [host]: peta } }
+async function muatTangani() {
+  const host = terpilih.value?.host
+  if (!host) return
+  try { simpanTangani(host, (await minta(`/api/servers/cms/tangani?server=${encodeURIComponent(host)}`)).tangani) } catch { /* dicoba lagi 20 dtk berikutnya */ }
+}
+watch(() => [terpilih.value?.host, terpilih.value?.diambil, terpilih.value?.diperbarui], muatTangani, { immediate: true })
+const timerTangani = setInterval(() => { if (!document.hidden) muatTangani() }, 20000)
+onBeforeUnmount(() => clearInterval(timerTangani))
+const milikSaya = (x) => x.status !== 'belum' && x.oleh === oleh.value.trim()
+const milikLain = (x) => x.status !== 'belum' && x.oleh !== oleh.value.trim()
+const ketTangani = (x) => `${TANGANI[x.status].label} · ${x.oleh} · ${tanggalWaktu(x.t)}${x.alasan ? ` · ${x.alasan}` : ''}`
+const ubah = reactive({ buka: false, s: null, aksi: 'selesai', alasan: '', galat: '' })
+const bukaUbah = (s) => Object.assign(ubah, { buka: true, s, aksi: s.tangani.status === 'dikerjakan' ? 'selesai' : s.tangani.status, alasan: s.tangani.status === 'dikerjakan' ? '' : s.tangani.alasan || '', galat: '' })
+const perluAlasan = computed(() => ['menunggu', 'tidak_bisa'].includes(ubah.aksi))
+async function kirimTangani(s, isi) {
+  const host = terpilih.value.host
+  proses.value = true
+  try {
+    simpanTangani(host, (await kirim('/api/servers/cms/tangani', { server: host, path: s.path, oleh: oleh.value.trim(), ...isi })).tangani)
+    return ''
+  } catch (e) {
+    muatTangani()
+    return pesanGalat(e.message)
+  } finally {
+    proses.value = false
+  }
+}
+async function ambilSitus(s) {
+  if (!oleh.value.trim()) { Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true }); return }
+  const paksa = milikLain(s.tangani)
+  if (paksa && !(await konfirmasi({ judul: `Ambil alih ${alamat(s)}?`, teks: `${ketTangani(s.tangani)}. Pastikan sudah bicara dengan ${s.tangani.oleh} agar tidak dikerjakan dua kali.`, tombol: 'Ambil alih' }))) return
+  const galat = await kirimTangani(s, { aksi: 'ambil', paksa })
+  Object.assign(pesan, { teks: galat || `${alamat(s)} sekarang Anda kerjakan.`, galat: !!galat })
+}
+async function simpanUbah() {
+  if (perluAlasan.value && !ubah.alasan.trim()) { ubah.galat = PESAN.alasan_wajib; return }
+  ubah.galat = await kirimTangani(ubah.s, { aksi: ubah.aksi, alasan: ubah.alasan })
+  if (!ubah.galat) ubah.buka = false
+}
+
 const kamus = computed(() => detail.value?.kerentanan || {})
 const terbaru = computed(() => detail.value?.wp_terbaru)
 const lebihLama = (a, b) => {
@@ -276,33 +336,48 @@ const situs = computed(() => (detail.value?.situs || []).map((s) => {
   const terburuk = Object.keys(hitung).find((k) => hitung[k]) || null
   const skor = Math.max(0, ...ids.map((i) => kamus.value[i]?.skor || 0))
   const st = suspendData.value[detail.value?.host]?.[s.user]
-  return { ...s, ids, hitung, terburuk, skor, aman: keamanan(s), suspend: st ? st.s : s.suspend, suspendDicek: st?.t, eksploit: ids.some((i) => kamus.value[i]?.dieksploitasi), ditutup: s.temuan.filter((t) => t.ditutup) }
+  return { ...s, tangani: tanganiData.value[detail.value?.host]?.[s.path] || { status: 'belum' }, ids, hitung, terburuk, skor, aman: keamanan(s), suspend: st ? st.s : s.suspend, suspendDicek: st?.t, eksploit: ids.some((i) => kamus.value[i]?.dieksploitasi), ditutup: s.temuan.filter((t) => t.ditutup) }
 }))
 const cari = ref('')
 const filter = ref('rentan')
-const saringSuspend = ref('semua')
+// Kondisi domain/hosting: 'siap' = bisa langsung dikerjakan (domain aktif, hosting tidak disuspend)
+const saringKondisi = ref('siap')
+const KONDISI = {
+  semua: { label: 'Semua kondisi', cocok: () => true },
+  siap: { label: 'Domain aktif', cocok: (s) => !s.domain_exp && !s.suspend },
+  exp: { label: 'Domain exp', cocok: (s) => s.domain_exp },
+}
+// Semua hitungan saringan mengikuti kondisi terpilih, sama dengan angka 'Situs rentan' backend (domain aktif)
+const situsKondisi = computed(() => situs.value.filter(KONDISI[saringKondisi.value].cocok))
+const saringTangani = ref('semua')
+const hitungTangani = (k) => situsKondisi.value.filter((s) => s.ids.length && s.tangani.status === k).length
 const FILTER = computed(() => [
-  { k: 'rentan', label: 'Rentan', n: situs.value.filter((s) => s.ids.length).length },
-  { k: 'kritis', label: 'Kritis', n: situs.value.filter((s) => s.hitung.kritis).length },
-  { k: 'tinggi', label: 'Tinggi', n: situs.value.filter((s) => s.hitung.tinggi).length },
-  { k: 'usang', label: 'Inti WP usang', n: situs.value.filter(intiUsang).length },
-  { k: 'ditutup', label: 'Plugin ditutup', n: situs.value.filter((s) => s.ditutup.length).length },
-  { k: 'hilang', label: 'Berkas inti hilang', n: situs.value.filter((s) => s.inti_hilang?.length).length },
-  { k: 'semua', label: 'Semua situs', n: situs.value.length },
+  { k: 'rentan', label: 'Rentan', n: situsKondisi.value.filter((s) => s.ids.length).length },
+  { k: 'kritis', label: 'Kritis', n: situsKondisi.value.filter((s) => s.hitung.kritis).length },
+  { k: 'tinggi', label: 'Tinggi', n: situsKondisi.value.filter((s) => s.hitung.tinggi).length },
+  { k: 'usang', label: 'Inti WP usang', n: situsKondisi.value.filter(intiUsang).length },
+  { k: 'ditutup', label: 'Plugin ditutup', n: situsKondisi.value.filter((s) => s.ditutup.length).length },
+  { k: 'hilang', label: 'Berkas inti hilang', n: situsKondisi.value.filter((s) => s.inti_hilang?.length).length },
+  { k: 'semua', label: 'Semua situs', n: situsKondisi.value.length },
 ])
 const situsTersaring = computed(() => {
   const q = cari.value.trim().toLowerCase()
   const f = filter.value
-  return situs.value
+  return situsKondisi.value
     .filter((s) => (f === 'semua' || (f === 'rentan' && s.ids.length) || (f === 'kritis' && s.hitung.kritis) || (f === 'tinggi' && s.hitung.tinggi)
       || (f === 'usang' && intiUsang(s)) || (f === 'ditutup' && s.ditutup.length) || (f === 'hilang' && s.inti_hilang?.length) || f === `aman-${s.aman.lv}`))
-    .filter((s) => saringSuspend.value === 'semua' || !s.suspend)
+    .filter((s) => saringTangani.value === 'semua' || (s.ids.length && s.tangani.status === saringTangani.value))
     .filter((s) => !q || alamat(s).toLowerCase().includes(q) || s.user.includes(q)
       || s.temuan.some((t) => t.slug.includes(q) || (t.nama || '').toLowerCase().includes(q)))
     .sort((a, b) => b.aman.lv - a.aman.lv || (TINGKAT[a.terburuk]?.urut ?? 9) - (TINGKAT[b.terburuk]?.urut ?? 9) || b.skor - a.skor || b.ids.length - a.ids.length || alamat(a).localeCompare(alamat(b)))
 })
+// Pencarian tanpa hasil: beri tahu bila yang dicari ternyata ada di kelompok domain exp
+const cocokExp = computed(() => {
+  const q = cari.value.trim().toLowerCase()
+  return q && saringKondisi.value === 'siap' ? situs.value.filter((s) => s.domain_exp && (alamat(s).toLowerCase().includes(q) || s.user.includes(q))).length : 0
+})
 const tampil = ref(60)
-watch([cari, filter, saringSuspend], () => { tampil.value = 60 })
+watch([cari, filter, saringKondisi, saringTangani], () => { tampil.value = 60 })
 const buka = ref(new Set())
 const semuaVuln = ref(new Set())
 const urutVuln = (ids) => [...ids].sort((a, b) => tk(kamus.value[a]?.tingkat).urut - tk(kamus.value[b]?.tingkat).urut || (kamus.value[b]?.skor || 0) - (kamus.value[a]?.skor || 0))
@@ -312,6 +387,7 @@ const alihBuka = (p) => { const n = new Set(buka.value); n.has(p) ? n.delete(p) 
 const komponen = computed(() => {
   const peta = new Map()
   for (const s of situs.value) {
+    if (s.domain_exp) continue
     for (const t of s.temuan) {
       if (!t.id.length && !t.ditutup) continue
       const k = `${t.jenis}|${t.slug}|${t.versi}`
@@ -417,12 +493,19 @@ function gantiInti(r, mode) {
 }
 const jumlahKomp = computed(() => perb.daftar.slice(0, MAKS_PERBAIKI).reduce((n, r) => n + isiKomp(r).filter(([j, sl]) => dipilih(r, j, sl)).length
   + (modeInti(r) !== 'lewati' ? 1 : 0), 0))
+// Situs di dialog Perbaiki yang dipegang orang lain (status terbaru, bukan saat dialog dibuka)
+const perbLain = computed(() => {
+  const ikut = new Set(kirimanSitus().map((x) => x.path))
+  return situs.value.filter((s) => ikut.has(s.path) && milikLain(s.tangani))
+})
 async function jalankanPerbaiki() {
   if (!oleh.value.trim()) { Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true }); perb.buka = false; return }
+  const paksa = perbLain.value.length > 0
+  if (paksa && !(await konfirmasi({ judul: 'Sudah diambil orang lain. Tetap perbaiki?', teks: `${perbLain.value.map((s) => `${alamat(s)}: ${ketTangani(s.tangani)}`).join('. ')}. Bila lanjut, penanganannya pindah ke Anda.`, tombol: 'Ambil alih & perbaiki' }))) return
   proses.value = true
   try {
     const r = await kirim('/api/servers/cms/perbaiki', {
-      server: terpilih.value.host, user: perb.user, oleh: oleh.value.trim(),
+      server: terpilih.value.host, user: perb.user, oleh: oleh.value.trim(), paksa,
       situs: kirimanSitus(),
     })
     perb.buka = false
@@ -432,6 +515,7 @@ async function jalankanPerbaiki() {
     Object.assign(pesan, { teks: pesanGalat(e.message), galat: true })
   } finally {
     proses.value = false
+    muatTangani()
   }
 }
 // Hasil job perbaikan terakhir (berjalan atau selesai) untuk server terpilih
@@ -545,7 +629,7 @@ const cacheHasil = new Map()
         </div>
         <div class="kartu tile">
           <span class="tile-ikon merah"><Ikon nama="peringatan" :ukuran="20" /></span>
-          <div><span class="redup">Situs rentan</span><b>{{ angka(terpilih.ringkas.rentan) }}</b><small class="redup">{{ angka(terpilih.ringkas.kritis) }} kritis · {{ angka(terpilih.ringkas.tinggi) }} tinggi</small></div>
+          <div><span class="redup">Situs rentan</span><b>{{ angka(terpilih.ringkas.rentan) }}</b><small class="redup">{{ angka(terpilih.ringkas.kritis) }} kritis · {{ angka(terpilih.ringkas.tinggi) }} tinggi<template v-if="terpilih.ringkas.domain_exp"><br><span title="Rentan, tetapi domainnya exp — tidak ikut dihitung. Lihat lewat saringan Domain exp.">+{{ angka(terpilih.ringkas.domain_exp) }} domain exp</span></template></small></div>
         </div>
         <div class="kartu tile">
           <span class="tile-ikon kuning"><Ikon nama="ulang" :ukuran="20" /></span>
@@ -576,7 +660,7 @@ const cacheHasil = new Map()
             <button type="button" class="tombol garis kecil" :disabled="proses || berjalan" @click="mulaiScan(terpilih.host)"><Ikon nama="ulang" :ukuran="15" /> Scan server ini</button>
           </div>
         </div>
-        <label class="cek-jadwal"><input type="checkbox" :checked="!!jadwal.harian" :disabled="proses" @change="aturJadwal($event.target.checked)">
+        <label class="cek-jadwal"><input type="checkbox" :checked="!!jadwal.harian" :disabled="proses" @click.prevent="aturJadwal(!jadwal.harian)">
           Scan otomatis harian {{ cms.data.value?.jam_jadwal }} <small class="redup">kerentanan kritis/tinggi baru dikirim ke Telegram tim server<template v-if="jadwal.terakhir"> · terakhir {{ jadwal.terakhir }}</template></small></label>
 
         <div v-if="!terpilih.diambil" class="kosong">
@@ -595,24 +679,29 @@ const cacheHasil = new Map()
               <select v-model="filter" class="saring" aria-label="Saring situs">
                 <option v-for="f in FILTER" :key="f.k" :value="f.k">{{ f.label }} ({{ f.n }})</option>
                 <optgroup label="Keamanan">
-                  <option v-for="(k, lv) in KEAMANAN" :key="lv" :value="`aman-${lv}`">{{ k.label }} ({{ situs.filter((s) => s.aman.lv === lv).length }})</option>
+                  <option v-for="(k, lv) in KEAMANAN" :key="lv" :value="`aman-${lv}`">{{ k.label }} ({{ situsKondisi.filter((s) => s.aman.lv === lv).length }})</option>
                 </optgroup>
               </select>
-              <select v-model="saringSuspend" class="saring" aria-label="Saring status suspend">
-                <option value="semua">Semua akun</option>
-                <option value="aktif">Tidak disuspend</option>
+              <select v-model="saringKondisi" class="saring" aria-label="Saring kondisi domain">
+                <option v-for="(x, k) in KONDISI" :key="k" :value="k">{{ x.label }}{{ k === 'semua' ? '' : ` (${situs.filter((s) => s.ids.length && x.cocok(s)).length})` }}</option>
+              </select>
+              <select v-model="saringTangani" class="saring" aria-label="Saring penanganan">
+                <option value="semua">Semua penanganan</option>
+                <option v-for="(x, k) in TANGANI" :key="k" :value="k">{{ x.label }} ({{ hitungTangani(k) }})</option>
               </select>
             </div>
-            <p v-if="!situsTersaring.length" class="bersih"><Ikon nama="centang" :ukuran="18" /> {{ filter === 'semua' ? 'Tidak ada situs WordPress.' : 'Tidak ada situs di saringan ini.' }}</p>
+            <p v-if="!situsTersaring.length" class="bersih"><Ikon nama="centang" :ukuran="18" /> {{ filter === 'semua' ? 'Tidak ada situs WordPress.' : 'Tidak ada situs di saringan ini.' }}
+              <button v-if="cocokExp" type="button" class="tombol garis kecil" @click="saringKondisi = 'exp'">Lihat {{ cocokExp }} situs domain exp</button></p>
             <div v-else class="tabel-wadah">
               <table class="tabel">
-                <thead><tr><th scope="col">Situs</th><th scope="col">Keamanan</th><th scope="col">WordPress</th><th scope="col">Kerentanan</th><th scope="col">Komponen rentan</th><th scope="col"><span class="sr">Rincian</span></th></tr></thead>
+                <thead><tr><th scope="col">Situs</th><th scope="col">Keamanan</th><th scope="col">WordPress</th><th scope="col">Kerentanan</th><th scope="col">Komponen rentan</th><th scope="col">Penanganan</th><th scope="col"><span class="sr">Rincian</span></th></tr></thead>
                 <tbody>
                   <template v-for="s in situsTersaring.slice(0, tampil)" :key="s.path">
                     <tr :class="{ dibuka: buka.has(s.path) }">
                       <td class="situs-sel">
                         <a :href="`https://${alamat(s)}`" target="_blank" rel="noopener noreferrer">{{ alamat(s) }}</a>
                         <span v-if="s.suspend" class="lencana merah" title="Akun hosting disuspend di DirectAdmin">SUSPEND</span>
+                        <span v-if="s.domain_exp" class="lencana kuning" :title="KET_EXP">DOMAIN EXP</span>
                         <span v-if="s.inti_hilang?.length" class="lencana merah" :title="`Berkas inti WordPress hilang: ${s.inti_hilang.join(', ')} (situs/login bisa 403/404)`">INTI HILANG: {{ s.inti_hilang.join(', ') }}</span>
                         <button type="button" class="cek-suspend" :disabled="mengecekSuspend.has(s.user)" :aria-busy="mengecekSuspend.has(s.user)"
                           :title="`Cek ulang suspend & scan ulang akun ${s.user}`" :aria-label="`Cek ulang suspend & scan ulang akun ${s.user}`" @click="cekSuspend(s.user)">
@@ -635,8 +724,17 @@ const cacheHasil = new Map()
                         <span v-else class="hijau-teks">Aman</span>
                       </td>
                       <td class="ket">
-                        <span v-for="t in s.temuan.filter((x) => x.id.length || x.ditutup).slice(0, 4)" :key="t.jenis + t.slug" class="komp">{{ t.jenis === 'core' ? 'WordPress' : t.slug }} <span class="redup">{{ t.versi }}</span></span>
+                        <span v-for="t in s.temuan.filter((x) => x.id.length || x.ditutup).slice(0, 4)" :key="t.jenis + t.slug" class="komp">{{ t.jenis === 'core' ? 'WordPress' : t.slug }} <span class="redup">{{ t.versi }}</span> <span v-if="t.luar" class="lencana ungu" :title="KET_LUAR">LUAR</span></span>
                         <span v-if="s.temuan.filter((x) => x.id.length || x.ditutup).length > 4" class="redup">+{{ s.temuan.filter((x) => x.id.length || x.ditutup).length - 4 }}</span>
+                      </td>
+                      <td class="sel-tangani">
+                        <template v-if="s.ids.length || s.tangani.status !== 'belum'">
+                          <span class="lencana" :class="TANGANI[s.tangani.status].kelas">{{ TANGANI[s.tangani.status].label }}</span>
+                          <small v-if="s.tangani.status !== 'belum'" class="redup blok">{{ s.tangani.oleh }} · {{ tanggalWaktu(s.tangani.t) }}<template v-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
+                          <small v-else-if="s.tangani.oleh" class="redup blok">terakhir {{ s.tangani.oleh }}<template v-if="s.tangani.lewat_batas"> · lewat 24 jam</template><template v-else-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
+                          <button v-if="milikSaya(s.tangani)" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`Ubah status ${alamat(s)}`" @click="bukaUbah(s)">Ubah status</button>
+                          <button v-else-if="s.ids.length" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`${milikLain(s.tangani) ? 'Ambil alih' : 'Ambil'} ${alamat(s)}`" @click="ambilSitus(s)">{{ milikLain(s.tangani) ? 'Ambil alih' : 'Ambil' }}</button>
+                        </template>
                       </td>
                       <td class="kanan">
                         <button v-if="sedangDiperbaiki(s)" type="button" class="tombol kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }}</button>
@@ -645,9 +743,13 @@ const cacheHasil = new Map()
                       </td>
                     </tr>
                     <tr v-if="buka.has(s.path)" class="baris-rinci">
-                      <td colspan="6">
+                      <td colspan="7">
                         <div class="rinci-isi">
+                        <p v-if="s.domain_exp" class="kuning-teks kecil-teks">Domain exp: {{ KET_EXP }}</p>
                         <p class="redup kecil-teks"><code>{{ s.path }}</code><template v-if="s.mu_plugin.length"> · mu-plugins: {{ s.mu_plugin.join(', ') }}</template></p>
+                        <ul v-if="s.tangani.riwayat?.length" class="riwayat-tangani kecil-teks" aria-label="Riwayat penanganan">
+                          <li v-for="(r, i) in s.tangani.riwayat" :key="i">{{ tanggalWaktu(r.t) }} · <b>{{ TANGANI[r.status].label }}</b> · {{ r.oleh }}<span class="redup">{{ { claude: ' (lewat Claude)', scan: ' (otomatis dari scan)' }[r.lewat] || '' }}{{ r.alasan ? ` · ${r.alasan}` : '' }}</span></li>
+                        </ul>
                         <button v-if="jobPerbaiki?.user === s.user" type="button" class="tombol garis kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }} akun {{ s.user }}</button>
                         <button v-else-if="situsAkun(s.user).length > 1" type="button" class="tombol garis kecil" :disabled="proses" @click="bukaPerbaiki(s, true)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki semua situs akun {{ s.user }} ({{ situsAkun(s.user).length }})</button>
                         <div v-for="t in s.temuan" :key="t.jenis + t.slug" class="rinci-komp">
@@ -655,8 +757,10 @@ const cacheHasil = new Map()
                             <span class="lencana abu">{{ JENIS[t.jenis] }}</span>
                             <b>{{ t.nama || t.slug }}</b> <span class="redup">{{ t.slug }} · versi {{ t.versi || '?' }}</span>
                             <span v-if="t.ditutup" class="lencana merah" :title="t.alasan_tutup || ''">DITUTUP DI WORDPRESS.ORG{{ t.alasan_tutup ? ` · ${t.alasan_tutup}` : '' }}</span>
+                            <span v-if="t.luar" class="lencana ungu">{{ JENIS[t.jenis].toUpperCase() }} LUAR</span>
                             <span v-if="t.jenis !== 'core' && versiAman(t.id.map((i) => kamus[i]).filter(Boolean))" class="hijau-teks kecil-teks">perbarui ke ≥ {{ versiAman(t.id.map((i) => kamus[i]).filter(Boolean)) }}</span>
                             <span v-else-if="t.jenis === 'core' && terbaru" class="hijau-teks kecil-teks">perbarui ke {{ terbaru }}</span>
+                            <small v-if="t.luar" class="redup blok">{{ KET_LUAR }}</small>
                           </div>
                           <ul class="daftar-vuln">
                             <li v-for="i in urutVuln(t.id).slice(0, semuaVuln.has(s.path + t.slug) ? undefined : 5)" :key="i">
@@ -689,7 +793,7 @@ const cacheHasil = new Map()
                   <template v-for="k in komponenTersaring" :key="k.jenis + k.slug + k.versi">
                     <tr>
                       <td class="ket"><span class="lencana abu">{{ JENIS[k.jenis] }}</span> <b>{{ k.jenis === 'core' ? 'WordPress' : (k.nama || k.slug) }}</b>
-                        <small class="redup blok">{{ k.slug }} · {{ k.v.length }} kerentanan<template v-if="k.ditutup"> · <b class="merah-teks">ditutup di wordpress.org</b></template></small></td>
+                        <small class="redup blok">{{ k.slug }} · {{ k.v.length }} kerentanan<template v-if="k.ditutup"> · <b class="merah-teks">ditutup di wordpress.org</b></template><template v-if="k.luar"> · <span class="lencana ungu" :title="KET_LUAR">LUAR</span></template></small></td>
                       <td class="nowrap">{{ k.versi || '?' }}</td>
                       <td class="nowrap"><span v-if="k.terburuk" class="lencana" :class="tk(k.terburuk).kelas">{{ k.skor || '–' }} {{ tk(k.terburuk).label }}</span></td>
                       <td class="nowrap">{{ k.jenis === 'core' ? terbaru : (k.perbaiki || (k.v.some((x) => x.belum_diperbaiki) ? 'belum ada' : '-')) }}</td>
@@ -766,6 +870,7 @@ const cacheHasil = new Map()
         <li>Beranda dicek sebelum & sesudah; bila jadi error 5xx, plugin/tema dikembalikan dari cadangan. CSS Kirki yang hilang sesudah update tema dipulihkan ke CSS Tambahan.</li>
         <li>Scan ulang akun <b>{{ perb.user }}</b> agar status di halaman ini terbaru.</li>
       </ol>
+      <p v-if="perbLain.length" class="pesan-status bahaya"><b>Sudah diambil orang lain:</b> <span v-for="s in perbLain" :key="s.path" class="blok">{{ alamat(s) }}: {{ ketTangani(s.tangani) }}</span></p>
       <p v-if="perb.memeriksa" class="redup kecil-teks" role="status"><span class="putar" aria-hidden="true" /> Memeriksa PHP web, kuota, dan tabel database di server…</p>
       <p v-else-if="perb.blokir" class="pesan-status bahaya" role="alert"><b>{{ perb.blokir }}</b> Aktifkan akun di DirectAdmin dulu bila memang perlu diperbaiki.</p>
       <p v-else-if="perb.galatCek" class="pesan-status bahaya">Pemeriksaan awal gagal ({{ perb.galatCek }}). Pengaman tetap dijalankan ulang saat perbaikan.</p>
@@ -800,6 +905,25 @@ const cacheHasil = new Map()
         <button type="button" class="tombol garis" @click="perb.buka = false">Batal</button>
         <button type="button" class="tombol bahaya" :disabled="proses || perb.memeriksa || !jumlahKomp" @click="jalankanPerbaiki">Jalankan perbaikan</button>
       </div>
+    </Dialog>
+    <Dialog :buka="ubah.buka" :judul="`Ubah status ${ubah.s ? alamat(ubah.s) : ''}`" @tutup="ubah.buka = false">
+      <form class="form-tangani" @submit.prevent="simpanUbah">
+        <label>Status
+          <select v-model="ubah.aksi">
+            <option value="selesai">Selesai</option>
+            <option value="menunggu">Menunggu (klien, lisensi, domain)</option>
+            <option value="tidak_bisa">Tidak bisa diperbaiki</option>
+            <option value="lepas">Lepas (kembali ke Belum ditangani)</option>
+          </select></label>
+        <label>Alasan{{ perluAlasan ? '' : ' (opsional)' }}
+          <input v-model="ubah.alasan" type="text" maxlength="200" :required="perluAlasan" placeholder="mis. domain belum diperpanjang"></label>
+        <p v-if="ubah.aksi === 'selesai'" class="redup kecil-teks">Bila scan berikutnya masih menemukan kerentanan, situs ini kembali ke Belum ditangani.</p>
+        <p v-if="ubah.galat" class="pesan-status bahaya" role="alert">{{ ubah.galat }}</p>
+        <div class="aksi-dialog">
+          <button type="button" class="tombol garis" @click="ubah.buka = false">Batal</button>
+          <button type="submit" class="tombol" :disabled="proses">Simpan</button>
+        </div>
+      </form>
     </Dialog>
     <Dialog :buka="rincian.buka" :judul="`Perbaikan ${rincian.h ? (relatif(rincian.h.path) || rincian.h.domain) : ''}`" lebar="680px" @tutup="rincian.buka = false">
       <template v-if="rincian.h">
@@ -896,7 +1020,7 @@ const cacheHasil = new Map()
 .chip-filter button { border: 1px solid var(--garis); background: transparent; color: var(--teks-2); font: inherit; font-size: 12.5px; font-weight: 600; padding: 5px 10px; border-radius: 999px; cursor: pointer; }
 .chip-filter button.aktif { background: var(--aksen-lembut); border-color: var(--aksen-terang); color: var(--aksen-terang); }
 .bersih { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--baik); font-weight: 600; }
-.situs-sel { min-width: 220px; overflow-wrap: anywhere; }
+.situs-sel { min-width: 180px; overflow-wrap: anywhere; }
 .situs-sel a { color: var(--teks-kuat); font-weight: 600; text-decoration: none; }
 .situs-sel a:hover { text-decoration: underline; }
 .alat .saring { width: auto; min-width: 200px; max-width: 100%; }
@@ -905,7 +1029,7 @@ const cacheHasil = new Map()
 .cek-suspend:hover:not(:disabled) { color: var(--teks-kuat); background: color-mix(in srgb, currentColor 12%, transparent); }
 .cek-suspend:focus-visible { outline: 2px solid var(--aksen-terang); outline-offset: 1px; }
 .cek-suspend:disabled { cursor: progress; }
-.ket { font-size: 13px; color: var(--teks-2); overflow-wrap: anywhere; min-width: 180px; }
+.ket { font-size: 13px; color: var(--teks-2); overflow-wrap: anywhere; min-width: 130px; }
 .komp { display: inline-block; margin: 0 8px 3px 0; font-size: 12.5px; }
 .blok { display: block; }
 .nowrap { white-space: nowrap; }
@@ -921,6 +1045,11 @@ tr.dibuka td { border-bottom-color: transparent; }
 .daftar-vuln small { margin-left: 4px; }
 .daftar-vuln a { color: var(--teks); }
 .kecil-teks { font-size: 12.5px; }
+.sel-tangani { min-width: 120px; max-width: 210px; overflow-wrap: anywhere; }
+.sel-tangani .tombol { margin-top: 5px; }
+.riwayat-tangani { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 3px; }
+.form-tangani, .form-tangani label { display: grid; gap: 6px; }
+.form-tangani { gap: 14px; }
 .merah-teks { color: var(--bahaya); }
 .kuning-teks { color: var(--waspada); }
 .hijau-teks { color: var(--baik); }

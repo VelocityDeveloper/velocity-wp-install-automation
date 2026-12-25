@@ -1,0 +1,84 @@
+#!/usr/bin/env python3
+"""Status penanganan kerentanan CMS dari terminal / sesi Claude (data sama dengan dash /server/cms).
+
+  cms-tangani belum --server shiro -n 5
+  cms-tangani cek domain.com ...
+  cms-tangani ambil domain.com ... --oleh niken [--paksa]
+  cms-tangani selesai|menunggu|tidak_bisa|lepas domain.com ... --oleh niken [--alasan "..."]
+Kode keluar 0 = semua berhasil, 1 = ada yang ditolak (bentrok, tak ditemukan, bukan pemegang)."""
+import argparse
+import json
+import sys
+import time
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'services'))
+import cms_tangani as c  # noqa: E402
+
+p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+p.add_argument('aksi', choices=['belum', 'cek', 'ambil', 'selesai', 'menunggu', 'tidak_bisa', 'lepas'])
+p.add_argument('domain', nargs='*')
+p.add_argument('--server', default='')
+p.add_argument('--oleh', default='')
+p.add_argument('--alasan', default='')
+p.add_argument('--paksa', action='store_true', help='ambil alih dari orang lain; hanya bila user sudah mengiyakan')
+p.add_argument('-n', type=int, default=20)
+a = p.parse_args()
+
+server = {}
+for f in (c.CMS_DIR / 'hasil').glob('*.json'):
+    d = json.loads(f.read_text())
+    if time.time() - d.get('diambil', 0) < 7 * 86400:  # server lama yang tak di-scan lagi diabaikan
+        server[d['host']] = d
+jam = lambda t: time.strftime('%d %b %H:%M', time.localtime(t))  # noqa: E731
+
+
+def tulis(d, s, e, awal=''):
+    st = c.status(e)
+    ket = '' if st == 'belum' else f" oleh {e['oleh']} sejak {jam(e['t'])}" + (f" ({e['alasan']})" if e.get('alasan') else '')
+    print(f"{awal}{s['domain']}{s.get('sub') or ''} [{d['server']}, {s['user']}] {st}{ket}")
+
+
+if a.aksi == 'belum':
+    n = 0
+    for host, d in server.items():
+        if a.server and a.server.lower() not in (d['server'].lower(), host):
+            continue
+        peta = c._baca().get(host) or {}
+        for s in d['situs']:
+            if n < a.n and c.id_rentan(s) and not s.get('suspend') and not s.get('domain_exp') and c.status(peta.get(s['path'])) == 'belum':
+                n += 1
+                luar = [t['slug'] for t in s['temuan'] if t.get('luar')]
+                tulis(d, s, None, f"[LUAR: {', '.join(luar)}] " if luar else '')
+    sys.exit(0)
+
+if not a.domain:
+    p.error('sebutkan domain')
+oleh = ''
+if a.aksi != 'cek':
+    if not a.oleh:
+        p.error('--oleh wajib: tanya dulu siapa yang menangani')
+    try:
+        oleh = c.nama_akun(a.oleh)
+    except ValueError as e:
+        p.error(str(e))
+gagal = False
+for dom in dict.fromkeys(x.lower().strip('/') for x in a.domain):
+    kena = [(h, d, s) for h, d in server.items() for s in d['situs']
+            if dom in (s['domain'].lower(), (s['domain'] + (s.get('sub') or '')).lower())]
+    if a.aksi == 'ambil':
+        kena = [x for x in kena if c.id_rentan(x[2])]
+    elif a.aksi != 'cek':  # hanya instalasi yang sedang dipegang
+        kena = [x for x in kena if c.status((c._baca().get(x[0]) or {}).get(x[2]['path'])) != 'belum'] or kena[:1]
+    if not kena:
+        print(f"DITOLAK {dom}: tidak ada di hasil scan{' atau tidak rentan' if a.aksi == 'ambil' else ''}")
+        gagal = True
+    for host, d, s in kena:
+        tolak = None
+        if a.aksi == 'ambil':
+            tolak = c.ambil(host, [s['path']], oleh, 'claude', a.paksa)
+        elif a.aksi != 'cek':
+            tolak = c.tutup(host, s['path'], a.aksi, oleh, a.alasan, 'claude')
+        gagal = gagal or bool(tolak)
+        tulis(d, s, (c._baca().get(host) or {}).get(s['path']), f"DITOLAK{'' if isinstance(tolak, list) else f' ({tolak})'}: " if tolak else '')
+sys.exit(1 if gagal else 0)

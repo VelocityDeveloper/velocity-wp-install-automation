@@ -1,0 +1,188 @@
+"""Status penanganan situs rentan (/server/cms): siapa sedang mengerjakan, agar tidak dikerjakan dua orang.
+
+Satu berkas TANGANI dipakai bersama dashboard (server_cms.py) dan perintah scripts/cms-tangani (sesi Claude); semua
+perubahan lewat _ubah() yang memegang flock, jadi dua orang tak bisa mengambil situs yang sama bersamaan.
+Status: belum | dikerjakan | menunggu | selesai | tidak_bisa. 'dikerjakan' kembali ke belum sesudah BATAS_KERJA;
+hasil scan menggeser status lewat sesudah_scan().
+"""
+import fcntl
+import json
+import re
+import time
+from pathlib import Path
+
+CMS_DIR = Path('/var/lib/velocity/server-cms')
+PROFIL = Path('/var/lib/velocity/dash-login/profil.json')
+BATAS_KERJA = 24 * 3600
+MAKS_RIWAYAT = 20
+TUTUP = ('selesai', 'menunggu', 'tidak_bisa')
+WAJIB_ALASAN = ('menunggu', 'tidak_bisa')
+
+
+def _baca():
+    try:
+        return json.loads((CMS_DIR / 'tangani.json').read_text())
+    except FileNotFoundError:
+        return {}
+
+
+def _ubah(kerja):
+    """Jalankan kerja(data) di bawah kunci antarproses; ditulis hanya bila kerja mengembalikan None."""
+    CMS_DIR.mkdir(parents=True, exist_ok=True)
+    with open(CMS_DIR / 'tangani.lock', 'w') as kunci:
+        fcntl.flock(kunci, fcntl.LOCK_EX)
+        data = _baca()
+        tolak = kerja(data)
+        if tolak is None:
+            tmp = CMS_DIR / 'tangani.tmp'
+            tmp.write_text(json.dumps(data, ensure_ascii=False, separators=(',', ':')))
+            tmp.replace(CMS_DIR / 'tangani.json')
+        return tolak
+
+
+def _hasil(host):
+    try:
+        return json.loads((CMS_DIR / 'hasil' / f'{host}.json').read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def situs(host):
+    return _hasil(host).get('situs') or []
+
+
+def id_rentan(s):
+    return sorted({i for t in s.get('temuan') or [] for i in t['id']})
+
+
+def id_buntu(s, kamus):
+    """Kerentanan yang belum bisa ditutup dengan update: belum ada rilis perbaikan atau plugin/temanya ditutup."""
+    return sorted({i for t in s.get('temuan') or [] for i in t['id'] if t.get('ditutup') or (kamus.get(i) or {}).get('belum_diperbaiki')})
+
+
+def status(e, kini=None):
+    if not e:
+        return 'belum'
+    if e['status'] == 'dikerjakan' and (kini or time.time()) - e['t'] > BATAS_KERJA:
+        return 'belum'
+    return e['status']
+
+
+def _catat(peta, path, st, oleh, lewat, alasan='', ids=None, buntu=()):
+    lama = peta.get(path) or {}
+    t = int(time.time())
+    baris = {'status': st, 'oleh': oleh, 't': t, 'lewat': lewat, 'alasan': alasan}
+    peta[path] = {**baris, 'ids': lama.get('ids', []) if ids is None else ids, 'buntu': list(buntu),
+                  'riwayat': ([baris] + (lama.get('riwayat') or []))[:MAKS_RIWAYAT]}
+
+
+def ambil(host, paths, oleh, lewat='dashboard', paksa=False):
+    """Tandai semua path 'dikerjakan' oleh `oleh`. Ada yang dipegang orang lain → tak satu pun berubah dan daftar
+    bentrok dikembalikan (kecuali paksa). None = berhasil."""
+    ids = {s['path']: id_rentan(s) for s in situs(host)}
+
+    def kerja(data):
+        peta = data.setdefault(host, {})
+        bentrok = [{'path': p, 'status': status(peta.get(p)), 'oleh': peta[p]['oleh'], 't': peta[p]['t'], 'alasan': peta[p].get('alasan', '')}
+                   for p in paths if status(peta.get(p)) != 'belum' and peta[p]['oleh'] != oleh]
+        if bentrok and not paksa:
+            return bentrok
+        dari = {b['path']: b['oleh'] for b in bentrok}
+        for p in paths:
+            _catat(peta, p, 'dikerjakan', oleh, lewat, f'diambil alih dari {dari[p]}' if p in dari else '', ids.get(p, []))
+        return None
+    return _ubah(kerja)
+
+
+def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
+    """selesai/menunggu/tidak_bisa/lepas oleh pemegang situs itu. None = berhasil, selain itu kode galat."""
+    alasan = re.sub(r'\s+', ' ', str(alasan or '')).strip()[:200]
+    if st not in TUTUP + ('lepas',):
+        return 'aksi_tidak_dikenal'
+    if st in WAJIB_ALASAN and not alasan:
+        return 'alasan_wajib'
+    hasil = _hasil(host)
+    s = next((x for x in hasil.get('situs') or [] if x['path'] == path), {})
+    ids, buntu = id_rentan(s), id_buntu(s, hasil.get('kerentanan') or {})
+
+    def kerja(data):
+        peta = data.setdefault(host, {})
+        e = peta.get(path)
+        if status(e) == 'belum' or e['oleh'] != oleh:
+            return 'bukan_pemegang'
+        _catat(peta, path, 'belum' if st == 'lepas' else st, oleh, lewat, alasan or ('dilepas' if st == 'lepas' else ''), ids, buntu)
+        return None
+    return _ubah(kerja)
+
+
+def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
+    """Sesuaikan status dengan hasil scan yang inventarisnya dibaca sejak `mulai`. lengkap=False (sebagian kerentanan
+    gagal dicek) → situs tanpa temuan belum tentu bersih, jadi tidak diselesaikan otomatis. tidak_bisa terbuka lagi begitu kerentanan yang dulu buntu punya rilis perbaikan."""
+    ids = {s['path']: id_rentan(s) for s in daftar}
+    buntu = {s['path']: id_buntu(s, kamus or {}) for s in daftar}
+
+    def kerja(data):
+        peta, ada = data.get(host) or {}, False
+        for path, e in list(peta.items()):
+            st = status(e)
+            if path not in ids or st == 'belum' or e['t'] >= mulai:
+                continue
+            kini = ids[path]
+            if not kini:
+                if st == 'selesai' or not lengkap:
+                    continue
+                _catat(peta, path, 'selesai', e['oleh'], 'scan', 'bersih menurut scan', [])
+            elif st == 'selesai':
+                _catat(peta, path, 'belum', e['oleh'], 'scan', 'scan masih menemukan kerentanan', kini)
+            elif st in WAJIB_ALASAN and set(kini) - set(e.get('ids') or []):
+                _catat(peta, path, 'belum', e['oleh'], 'scan', 'kerentanan baru', kini)
+            elif st == 'tidak_bisa' and kamus is not None and set(e.get('buntu') or []) & set(kini) - set(buntu[path]):
+                _catat(peta, path, 'belum', e['oleh'], 'scan', 'rilis perbaikan sudah keluar', kini)
+            else:
+                continue
+            ada = True
+        return None if ada else 'tak_berubah'
+    _ubah(kerja)
+
+
+def lihat(host):
+    """{path: {status berlaku, oleh, t, alasan, lewat, riwayat}} untuk halaman."""
+    return {p: {**{k: x for k, x in e.items() if k not in ('ids', 'buntu')}, 'status': status(e), 'lewat_batas': status(e) != e['status']}
+            for p, e in (_baca().get(host) or {}).items()}
+
+
+def aksi(payload):
+    """POST /api/servers/cms/tangani {server, path, aksi, alasan, paksa, oleh}; oleh diganti nama akun login."""
+    oleh = re.sub(r'[^\w .-]', '', str(payload.get('oleh') or ''))[:40].strip()
+    if not oleh:
+        return {'error': 'invalid_oleh'}, 400
+    host, path = str(payload.get('server') or ''), str(payload.get('path') or '')
+    if not re.fullmatch(r'[\w.-]{1,100}', host):
+        return {'error': 'server_tidak_dikenal'}, 400
+    s = next((x for x in situs(host) if x['path'] == path), None)
+    if not s:
+        return {'error': 'path_tidak_sah'}, 400
+    if payload.get('aksi') == 'ambil':
+        if not id_rentan(s):
+            return {'error': 'tidak_rentan'}, 400
+        bentrok = ambil(host, [path], oleh, paksa=payload.get('paksa') is True)
+        if bentrok:
+            return {'error': 'sedang_ditangani', 'bentrok': bentrok, 'tangani': lihat(host)}, 409
+    else:
+        galat = tutup(host, path, payload.get('aksi'), oleh, payload.get('alasan'))
+        if galat:
+            return {'error': galat}, 409 if galat == 'bukan_pemegang' else 400
+    return {'tangani': lihat(host)}, 200
+
+
+def nama_akun(sebutan):
+    """'niken' → nama tampilan akun VD.net, supaya sama dengan nama yang dicatat dashboard. ValueError bila tak pasti."""
+    profil = json.loads(PROFIL.read_text())
+    x = sebutan.strip().lower()
+    nama = {u: (p.get('nama') or u).strip()[:40].strip() for u, p in profil.items()}
+    if x in nama:
+        return nama[x]
+    cocok = sorted({n for n in nama.values() if x == n.lower() or x in n.lower().split()})
+    if len(cocok) != 1:
+        raise ValueError(f"nama '{sebutan}' " + (f"cocok dengan: {', '.join(cocok)}" if cocok else f"tidak ada. Akun: {', '.join(sorted(nama))}"))
+    return cocok[0]

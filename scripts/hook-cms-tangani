@@ -1,0 +1,54 @@
+#!/usr/bin/env python3
+"""Hook PreToolUse Bash: skrip perbaikan CMS ke server hanya boleh jalan untuk situs yang sudah diambil (cms-tangani).
+
+Perintah wajib memuat CMS_TANGANI="domain1,domain2". Hanya membaca skripnya (cat/grep/sed tanpa ssh) tidak ditahan."""
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'services'))
+SKRIP = 'server_cms_perbaiki'
+REPO = Path(__file__).resolve().parent.parent
+
+
+def menjalankan(cmd, cwd):
+    """True bila perintah (atau berkas .py/.sh yang disebutnya) mengirim skrip perbaikan lewat ssh."""
+    teks = [cmd]
+    # Hanya berkas yang dijalankan (bukan yang dibaca cat/grep/sed) dan bukan kode repo ini sendiri (tes, layanan)
+    for x in re.findall(r'(?:\b(?:python[\d.]*|bash|sh|source)\s+(?:-\w+\s+)*|(?:^|[;&|(]|\n)\s*)([\w./~-]+\.(?:py|sh))\b', cmd):
+        f = Path(cwd, x).expanduser().resolve()
+        try:
+            if REPO not in f.parents and f.is_file() and f.stat().st_size < 200_000:
+                teks.append(f.read_text(errors='replace'))
+        except OSError:
+            pass
+    # Jalur kedua: impor server_cms lalu perbaiki_mulai() dari python (SSH-nya di dalam modul itu)
+    return any((SKRIP in t and re.search(r'\bssh\b', t)) or re.search(r'\bperbaiki_mulai\(\s*[^)\s]', t) and 'server_cms' in t and 'def perbaiki_mulai' not in t for t in teks)
+
+
+def periksa(cmd, cwd='/'):
+    """None = boleh, selain itu alasan penolakan."""
+    if SKRIP not in cmd and 'perbaiki_mulai' not in cmd and not re.search(r'\.(py|sh)\b', cmd) or not menjalankan(cmd, cwd):
+        return None
+    import cms_tangani as c
+    cara = ('Tanya nama support bila belum disebut, lalu: /opt/velocity-wp-install-automation/scripts/cms-tangani ambil <domain> --oleh <nama>. '
+            'Sesudah itu ulangi perintah dengan awalan CMS_TANGANI="domain1,domain2" (semua domain yang diperbaiki). '
+            'Isi `oleh` di payload perbaiki_mulai dengan nama lengkap support itu, bukan Claude.')
+    m = re.search(r'CMS_TANGANI=["\']?([\w.,/-]+)', cmd)
+    if not m:
+        return 'Perbaikan CMS ditahan: situsnya belum dinyatakan diambil. ' + cara
+    data, dipegang = c._baca(), set()
+    for host, peta in data.items():
+        for s in c.situs(host):
+            if c.status(peta.get(s['path'])) == 'dikerjakan':
+                dipegang |= {s['domain'].lower(), (s['domain'] + (s.get('sub') or '')).lower()}
+    belum = [d for d in m[1].lower().split(',') if d and d not in dipegang]
+    return f"Perbaikan CMS ditahan, belum diambil: {', '.join(belum)}. {cara}" if belum else None
+
+
+if __name__ == '__main__':
+    masuk = json.load(sys.stdin)
+    tolak = periksa(str((masuk.get('tool_input') or {}).get('command') or ''), masuk.get('cwd') or '/')
+    if tolak:
+        print(json.dumps({'hookSpecificOutput': {'hookEventName': 'PreToolUse', 'permissionDecision': 'deny', 'permissionDecisionReason': tolak}}))

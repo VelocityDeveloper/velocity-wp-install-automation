@@ -5032,13 +5032,15 @@ class Handler(BaseHTTPRequestHandler):
                 return
             self._send_json(server_judi.ringkasan((parse_qs(parsed.query).get('server') or [''])[0]))
             return
-        if path in ('/api/servers/cms', '/api/servers/cms/riwayat', '/api/servers/cms/suspend'):
+        if path in ('/api/servers/cms', '/api/servers/cms/riwayat', '/api/servers/cms/suspend', '/api/servers/cms/tangani'):
             if not _check_auth(self):
                 self._send_json({'error': 'unauthorized'}, 401)
                 return
             q = parse_qs(parsed.query)
             if path == '/api/servers/cms/suspend':
                 self._send_json(server_cms.suspend((q.get('server') or [''])[0]))
+            elif path == '/api/servers/cms/tangani':
+                self._send_json({'tangani': server_cms.cms_tangani.lihat((q.get('server') or [''])[0])})
             elif path == '/api/servers/cms/riwayat':
                 self._send_json(server_cms.riwayat())
             elif q.get('server'):
@@ -5298,7 +5300,7 @@ class Handler(BaseHTTPRequestHandler):
                           '/api/servers/pantau/akun', '/api/servers/pantau/karantina', '/api/servers/pantau/judol',
                           '/api/servers/pantau/tinjau', '/api/servers/pantau/judol-tinjau',
                           '/api/servers/cms/scan', '/api/servers/cms/scan/akun',
-                          '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek',
+                          '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani',
                           '/api/servers/guard/celah/scan', '/api/servers/guard/insiden',
                           '/api/ai/models', '/api/ai/models/test', '/api/ai/models/set-default',
                           '/api/ai/content/run', '/api/ai/claude-akun', '/api/ai/claude-akun-telegram')
@@ -5419,7 +5421,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(obj, kode)
                 return
             if path in ('/api/servers/cms/scan', '/api/servers/cms/scan/akun', '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek',
-                        '/api/servers/cms/suspend/cek'):
+                        '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani'):
                 # Scan hanya membaca server; perbaiki MENGUBAH situs klien (update plugin/tema/inti). Origin wajib = Host
                 origin = urlparse(self.headers.get('Origin') or '').netloc
                 if origin and origin != (self.headers.get('Host') or ''):
@@ -5429,7 +5431,8 @@ class Handler(BaseHTTPRequestHandler):
                              '/api/servers/cms/jadwal': server_cms.jadwal_atur,
                              '/api/servers/cms/perbaiki': server_cms.perbaiki_mulai,
                              '/api/servers/cms/perbaiki/cek': server_cms.perbaiki_cek,
-                             '/api/servers/cms/suspend/cek': server_cms.suspend_cek}[path](payload)
+                             '/api/servers/cms/suspend/cek': server_cms.suspend_cek,
+                             '/api/servers/cms/tangani': server_cms.cms_tangani.aksi}[path](payload)
                 self._send_json(obj, kode)
                 return
             if path in ('/api/servers/pantau/aksi', '/api/servers/pantau/lepas', '/api/servers/pantau/tahan', '/api/servers/pantau/akun',
