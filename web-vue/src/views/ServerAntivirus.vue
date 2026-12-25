@@ -638,6 +638,10 @@ async function aturJadwal(jenis, nilai) {
     const ya = await konfirmasi({ judul: 'Aktifkan scan mingguan?', teks: `Tiap Minggu ${av.data.value?.jam_jadwal} semua berkas semua akun di ${terpilih.value.name} dipindai (bisa beberapa jam, prioritas rendah).`, tombol: 'Aktifkan' })
     if (!ya) return
   }
+  // Mematikan wajib lewat modal, sama dengan /server/cms (25 Des: scan Sanke mati karena salah klik)
+  if (!nilai && !(await konfirmasi({ judul: `Matikan scan ${jenis} ${terpilih.value.name}?`, kelas: 'bahaya', tombol: 'Ya, matikan',
+    teks: (jenis === 'harian' ? `Mulai pukul ${av.data.value?.jam_jadwal} ${terpilih.value.name} tidak lagi dipindai antivirus tiap hari, dan analisis AI sesudah scan ikut tidak berjalan.`
+      : `Scan semua berkas tiap Minggu di ${terpilih.value.name} berhenti${jadwal.value.harian ? '; scan harian tetap jalan' : ''}.`) + ` Dicatat atas nama ${oleh.value.trim()}.` }))) return
   proses.value = true
   try {
     const r = await kirim('/api/servers/antivirus/jadwal', { server: terpilih.value.host, [jenis]: nilai, oleh: oleh.value.trim() })
@@ -1012,9 +1016,9 @@ const namaTanda = (id) => (terpilih.value?.tanda || []).find((t) => t.id === id)
 
             <fieldset class="jadwal">
               <legend>Scan otomatis <small class="redup">· virus dikirim ke Telegram tim server</small></legend>
-              <label class="cek"><input type="checkbox" :checked="!!jadwal.harian" :disabled="proses" @change="aturJadwal('harian', $event.target.checked)">
+              <label class="cek"><input type="checkbox" :checked="!!jadwal.harian" :disabled="proses" @click.prevent="aturJadwal('harian', !jadwal.harian)">
                 <span>Harian {{ av.data.value?.jam_jadwal }} <small class="redup blok">berkas yang berubah 24 jam<template v-if="jadwal.terakhir?.harian"> · terakhir {{ jadwal.terakhir.harian }}</template></small></span></label>
-              <label class="cek"><input type="checkbox" :checked="!!jadwal.mingguan" :disabled="proses" @change="aturJadwal('mingguan', $event.target.checked)">
+              <label class="cek"><input type="checkbox" :checked="!!jadwal.mingguan" :disabled="proses" @click.prevent="aturJadwal('mingguan', !jadwal.mingguan)">
                 <span>Mingguan (Minggu {{ av.data.value?.jam_jadwal }}) <small class="redup blok">semua berkas, menggantikan harian hari itu<template v-if="jadwal.terakhir?.mingguan"> · terakhir {{ jadwal.terakhir.mingguan }}</template></small></span></label>
               <p class="realtime-status">
                 <span class="titik" :class="realtime.hidup ? 'baik' : realtime.ada ? 'bahaya' : 'abu'" aria-hidden="true" />
