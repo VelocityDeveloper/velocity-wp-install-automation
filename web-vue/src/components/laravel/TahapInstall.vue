@@ -48,7 +48,7 @@ const alamat = computed(() => alamatDev(inst.value.port, props.d.lan_ip))
 
     <p v-if="!jalurLaravel(d)" class="pesan-status">Platform yang dipilih bukan Laravel + Vue: install otomatis &amp; agen Claude tidak dipakai. Fitur dan estimasi di tab Estimasi menjadi pegangan webmaster.</p>
     <p v-else-if="!d.estimasi_kunci" class="pesan-status">Kunci estimasi dulu di tab Estimasi.</p>
-    <p v-else-if="!terinstall && !d.contoh?.acc?.sah" class="pesan-status waspada">Contoh tampilan belum di-ACC PM dan klien. Selesaikan di tab Brief → Contoh tampilan → ACC desain; agen meniru contoh itu.</p>
+    <p v-else-if="!terinstall && !d.contoh?.acc?.sah" class="pesan-status waspada">Contoh tampilan belum di-ACC PM. Selesaikan di tab Brief → Contoh tampilan → ACC desain; agen meniru contoh itu.</p>
 
     <template v-if="!terinstall && jalurLaravel(d)">
       <div class="form">

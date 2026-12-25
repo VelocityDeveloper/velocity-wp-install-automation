@@ -21,6 +21,8 @@ const props = defineProps({
 const emit = defineEmits(['ubah'])
 
 const c = computed(() => props.d.contoh)
+// Referensi di form klien = demo Velocity → demo itu disalin apa adanya jadi contoh (25 Des), bukan didesain ulang
+const demo = computed(() => props.d.demo_form || '')
 const wp = computed(() => props.d.contoh_platform === 'wordpress')
 // Platform dipilih ulang sesudah contoh dibuat → contoh lama tidak sesuai lagi
 const bedaPlatform = computed(() => c.value && c.value.platform !== props.d.contoh_platform)
@@ -68,7 +70,7 @@ async function revisi() {
 async function buat() {
   status.value = { kelas: '', teks: '' }
   if (c.value && !(await konfirmasi({ judul: 'Buat ulang dari nol?', tombol: 'Buat ulang', kelas: 'waspada',
-    teks: `Claude mendesain ${wp.value ? 'beranda' : 'landing page + dashboard'} baru dari bahan terbaru${arahan.value.trim() ? ' dan arahan Anda' : ''} — desain sekarang diganti seluruhnya. Pakai ini hanya bila brief berubah besar atau arah desain diganti; untuk perubahan bagian tertentu, "Revisi" jauh lebih hemat (±5–10× lebih murah). Tautan klien tetap sama; versi lama disimpan sebagai cadangan.` }))) return
+    teks: demo.value ? `Contoh diganti salinan demo di form klien (${demo.value}). Revisi yang sudah dibuat di contoh ini tidak ikut. Contoh sekarang disimpan sebagai cadangan di server.` : `Claude mendesain ${wp.value ? 'beranda' : 'landing page + dashboard'} baru dari bahan terbaru${arahan.value.trim() ? ' dan arahan Anda' : ''} — desain sekarang diganti seluruhnya. Pakai ini hanya bila brief berubah besar atau arah desain diganti; untuk perubahan bagian tertentu, "Revisi" jauh lebih hemat (±5–10× lebih murah). Tautan klien tetap sama; versi lama disimpan sebagai cadangan.` }))) return
   try {
     if (props.catatanBerubah) await props.simpanCatatan()
     await aksi(props.d.slug, 'contoh', { arahan: arahan.value })
@@ -85,8 +87,8 @@ async function terbitkan() {
     emit('ubah')
   } catch (e) { status.value = { kelas: 'bahaya', teks: pesanGalat(e) } } finally { menerbitkan.value = false }
 }
-// ACC desain (15 Okt): PM 1 klik (keterangan opsional) + klien menekan "Setujui desain ini" di halaman preview → Install
-// terbuka. Kecocokan dengan referensi dinilai otomatis (contoh.kemiripan), PM tak perlu mencocokkan sendiri.
+// ACC desain: PM 1 klik (keterangan opsional) → Install terbuka. Klien menekan "Setujui desain ini" di halaman preview =
+// catatan saja, tidak mengunci (25 Des). Kecocokan dengan referensi dinilai otomatis (contoh.kemiripan), PM tak perlu mencocokkan sendiri.
 const acc = computed(() => c.value?.acc || {})
 const terpasang = computed(() => ['jalan', 'ok'].includes(props.d.install?.status))
 const sahPeran = (k) => !!acc.value[k] && !acc.value[k].gugur
@@ -101,7 +103,7 @@ const menyimpanAcc = ref(false)
 async function simpanAcc(peran, setuju) {
   status.value = { kelas: '', teks: '' }
   if (!setuju && !(await konfirmasi({ judul: `Batalkan ACC ${peran === 'pm' ? 'PM' : 'klien'}?`, tombol: 'Batalkan', kelas: 'waspada',
-    teks: peran === 'pm' ? 'Install terkunci lagi sampai PM ACC ulang.' : 'Install terkunci lagi sampai klien menekan Setujui lagi di halaman preview.' }))) return
+    teks: peran === 'pm' ? 'Install terkunci lagi sampai PM ACC ulang.' : 'Catatan persetujuan klien dihapus. Install tidak terpengaruh.' }))) return
   menyimpanAcc.value = true
   try {
     await aksi(props.d.slug, 'acc_desain', { peran, setuju, catatan: ketPm.value })
@@ -123,12 +125,13 @@ async function salin() {
       <span v-if="jalan" class="pil waspada">sedang dibuat</span>
       <span v-else-if="urlKlien" class="pil baik">terbit</span>
     </div>
-    <p v-if="wp" class="redup bantu">Platform <b>WordPress</b>: Claude membuat 1 halaman HTML, yaitu beranda situs, berisi data contoh dari catatan dan dokumen klien. Tautannya bisa dikirim ke klien sebagai gambaran hasil akhir.</p>
+    <p v-if="demo" class="redup bantu">Form klien menunjuk demo Velocity <a :href="demo" target="_blank" rel="noopener">{{ demo.replace(/^https?:\/\//, '') }}</a>. Demo itu dipakai langsung sebagai contoh tampilan{{ wp ? '' : '; Claude hanya menambah dashboard bila demo belum punya tampilan sesudah login' }}.</p>
+    <p v-else-if="wp" class="redup bantu">Platform <b>WordPress</b>: Claude membuat 1 halaman HTML, yaitu beranda situs, berisi data contoh dari catatan dan dokumen klien. Tautannya bisa dikirim ke klien sebagai gambaran hasil akhir.</p>
     <p v-else class="redup bantu">Platform <b>Laravel</b>: Claude membuat 2 halaman HTML, yaitu landing page dan dashboard bergaya aplikasi Velocity (seperti SIA VD), berisi data contoh dari catatan, dokumen klien, dan DESIGN.md/PRD bila sudah ada. Tautannya bisa dikirim ke klien sebagai gambaran hasil akhir.</p>
     <p v-if="bedaPlatform && !jalan" class="pesan-status waspada">Contoh ini dibuat untuk platform {{ c.platform === 'wordpress' ? 'WordPress' : 'Laravel' }}, padahal platform sekarang {{ wp ? 'WordPress' : 'Laravel' }}. Buat ulang agar sesuai.</p>
 
     <div v-if="jalan" class="panel" role="status">
-      <p class="redup">{{ d.job?.revisi ? 'Claude sedang merevisi contoh tampilan (1–4 menit)' : `Claude sedang mendesain ${wp ? 'beranda situs' : 'landing page + dashboard'} (3–10 menit)` }}, lalu menerbitkannya ke velocity.ai.id.</p>
+      <p class="redup">{{ d.job?.revisi ? 'Claude sedang merevisi contoh tampilan (1–4 menit)' : demo ? 'Demo di form klien sedang disalin dan dilengkapi (1–8 menit)' : `Claude sedang mendesain ${wp ? 'beranda situs' : 'landing page + dashboard'} (3–10 menit)` }}, lalu menerbitkannya ke velocity.ai.id.</p>
       <LogLive :id="d.slug" jenis="contoh" hidup tinggi="24vh" />
     </div>
 
@@ -175,9 +178,9 @@ async function salin() {
       <div v-if="!bedaPlatform" class="acc" role="group" aria-labelledby="h-acc">
         <div class="kartu-judul">
           <h3 id="h-acc">ACC desain</h3>
-          <span class="pil" :class="acc.sah ? 'baik' : 'waspada'">{{ acc.sah ? 'disetujui PM & klien' : 'belum lengkap' }}</span>
+          <span class="pil" :class="acc.sah ? 'baik' : 'waspada'">{{ acc.sah ? 'disetujui PM' : 'belum di-ACC PM' }}</span>
         </div>
-        <p class="redup kecil">Wajib sebelum Install: agen meniru referensi klien (bila ada) lalu contoh ini. Contoh dibuat ulang atau direvisi → ACC gugur dan harus diulang.</p>
+        <p class="redup kecil">ACC PM wajib sebelum Install: agen meniru referensi klien (bila ada) lalu contoh ini. Pastikan klien sudah setuju, mis. lewat WA. Contoh dibuat ulang atau direvisi → PM ACC ulang.</p>
         <p v-if="refTerlewat" class="pesan-status waspada">
           Bahan menyebut situs referensi <b>{{ situsRef.join(', ') }}</b>, tetapi {{ c.referensi ? 'Claude tidak membukanya' : 'contoh ini dibuat sebelum situs referensi diperiksa otomatis' }}.
           Buat ulang contoh supaya referensi dipetakan dan dinilai otomatis.
@@ -188,7 +191,8 @@ async function salin() {
             <b>Referensi desain</b>
             <span v-if="mirip" class="pil" :class="mirip.lolos ? 'baik' : 'waspada'">kemiripan {{ mirip.skor }}/100 · {{ mirip.lolos ? 'lolos' : `di bawah ${mirip.ambang}` }}</span>
           </div>
-          <p v-if="!peta.length" class="redup kecil">Tidak ada referensi dari klien — contoh tampilan ini menjadi acuan desain.</p>
+          <p v-if="c.demo" class="redup kecil">Contoh ini memakai demo di form klien: <a :href="c.demo" target="_blank" rel="noopener">{{ c.demo.replace(/^https?:\/\//, '') }}</a>. Agen mengikuti contoh ini saat Install.</p>
+          <p v-else-if="!peta.length" class="redup kecil">Tidak ada referensi dari klien — contoh tampilan ini menjadi acuan desain.</p>
           <template v-else>
             <p class="redup kecil">Acuan utama agen saat Install. Kemiripan dinilai otomatis; yang belum mirip sudah diperbaiki Claude sampai 2 putaran.</p>
             <ul>
@@ -218,7 +222,7 @@ async function salin() {
         </div>
 
         <div class="langkah-acc">
-          <b>2. Klien</b>
+          <b>2. Klien (opsional)</b>
           <template v-if="sahPeran('klien')">
             <span>✓ {{ acc.klien.oleh }} menekan Setujui di halaman preview · {{ waktuLalu(acc.klien.waktu) }}</span>
             <button v-if="!terpasang" type="button" class="tombol garis kecil" :disabled="menyimpanAcc || !namaSaya.trim()" @click="simpanAcc('klien', false)">Batalkan</button>

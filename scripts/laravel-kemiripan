@@ -97,7 +97,7 @@ def peta_untuk(slug, mode):
     peta = [x for x in (info.get('referensi') or {}).get('peta') or [] if x.get('halaman') in L.CONTOH_HALAMAN]
     if mode == 'app':
         # shortcut: dashboard aplikasi butuh login, jadi hanya landing (/) yang dinilai; tambah login otomatis bila perlu
-        peta = [x for x in peta if x['halaman'] == 'index.html']
+        peta = [] if L.contoh_demo(slug) else [x for x in peta if x['halaman'] == 'index.html']
         if not peta and (L.folder_contoh(slug) / 'index.html').is_file():
             peta = [{'halaman': 'index.html', 'blok': 'seluruh halaman', 'sumber': 'contoh',
                      'unsur': 'susunan seksi, hero, kartu, warna, kepadatan sesuai contoh yang sudah di-ACC'}]

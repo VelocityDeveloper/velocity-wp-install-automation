@@ -29,6 +29,8 @@ const bisa = computed(() => adaBahan.value && !props.d.job && !!namaSaya.value.t
 const urlUnduh = computed(() => `/api/laravel/p/${props.d.slug}/rangkuman.docx?v=${r.value?.waktu || 0}`)
 // Dokumen yang diunggah sesudah rangkuman disusun belum ikut terangkum
 const usang = computed(() => r.value && (props.catatanBerubah || (props.d.dokumen || []).some((x) => x.waktu > r.value.waktu)))
+const form = computed(() => props.d.referensi_desain?.form)
+const formBaru = computed(() => r.value && form.value?.waktu > r.value.waktu)
 // Bagian 1–3 berupa kelompok {subjudul, poin}; bagian lain daftar poin; Desain {pembuka, poin}
 const kelompok = (k) => {
   const v = r.value?.[k]
@@ -72,6 +74,7 @@ const keTanya = () => document.getElementById('pertanyaan-klien')?.scrollIntoVie
       </span>
       <VersiBrief v-if="r && !jalan" :d="d" jenis="rangkuman" />
     </div>
+    <p v-if="formBaru && !jalan" class="pesan-status waspada">Form klien “{{ form.berkas }}” berubah {{ waktuLalu(form.waktu) }}, sesudah Rangkuman ini disusun. Unggah form terbaru ke Dokumen klien, lalu susun ulang.</p>
     <p v-if="status.teks" class="pesan-status" :class="status.kelas" role="status">{{ status.teks }}</p>
 
     <div v-if="buka && jalan" class="panel" role="status">

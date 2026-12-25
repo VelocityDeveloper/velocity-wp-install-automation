@@ -26,6 +26,8 @@ import shutil
 import subprocess
 import sys
 import time
+import urllib.parse
+import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -364,7 +366,7 @@ KONTEN_TEKS = {
 
 
 def baris_ref(r):
-    return f"- {r['url']}" + (' (PM)' if r.get('asal') == 'pm' else '') + (f" — {r['ket']}" if r.get('ket') else '')
+    return f"- {r['url']}" + {'pm': ' (PM)', 'form': ' (form klien)'}.get(r.get('asal'), '') + (f" — {r['ket']}" if r.get('ket') else '')
 
 
 def teks_referensi(slug, p, jenis):
@@ -380,7 +382,7 @@ def teks_referensi(slug, p, jenis):
         teks = ''
         if ref:
             teks += ('## Situs yang disebut di bahan (WAJIB diperiksa)\n\n' + '\n'.join(baris_ref(r) for r in ref)
-                     + '\n\nLink yang ditambahkan PM (bertanda PM) pasti referensi tampilan: ikuti keterangannya (mis. hanya blok '
+                     + '\n\nLink bertanda PM atau form klien pasti referensi tampilan: ikuti keterangannya (mis. hanya blok '
                      'tertentu). Situs yang berperan sebagai referensi/pembanding tampilan WAJIB dibuka dengan `ref` (desktop DAN '
                      '`--hp`) SEBELUM menulis HTML, lalu susunannya ditiru (urutan seksi, header & pencarian, kategori, kartu '
                      'produk/layanan) — merek, logo, dan teksnya tidak. Situs yang jelas bukan referensi tampilan (layanan pihak '
@@ -394,7 +396,11 @@ def teks_referensi(slug, p, jenis):
     if not ref:
         return ''
     daftar = '\n'.join(baris_ref(r) for r in ref)
-    return ('## Situs yang disebut di bahan\n\n' + daftar + '\n\nBila ada yang berperan sebagai referensi tampilan, DESIGN.md '
+    if jenis == 'rangkuman':
+        return ('## Referensi desain\n\n' + daftar + '\n\nTulis link bertanda form klien atau PM di `pembuka` bagian Desain, '
+                'persis seperti di atas. Bila catatan menyebut referensi lain, form klien yang diikuti. Link tanpa tanda hanya '
+                'ditulis bila bahan memang menyebutnya sebagai contoh tampilan.')
+    return ('## Situs yang disebut di bahan\n\n' + daftar + '\n\nLink bertanda form klien atau PM pasti referensi tampilan. Bila ada referensi tampilan, DESIGN.md '
             'WAJIB punya bagian `## Referensi desain`: situsnya, halaman mana yang meniru (mis. beranda versi PC), dan unsur '
             'yang ditiru (susunan seksi, header, kartu, kepadatan). Token warna tetap mengikuti brand klien.')
 
@@ -420,7 +426,8 @@ def teks_rangkuman(slug, p):
             'PRD sebagai deskripsi atau kriteria terima fitur, dengan detail, angka, dan nama persis. Menaruhnya hanya di '
             'Pertanyaan terbuka atau Di luar cakupan = belum masuk. Jangan membuang poin demi batas panjang; bila perlu '
             'PRD boleh melewati batas itu.']
-    if not r['unggahan'] and info.get('usang'):
+    # Referensi desain berubah tidak membuat isi kebutuhan di rangkuman kalah dari catatan
+    if not r['unggahan'] and set(info.get('usang') or []) - {L.BAGIAN_BRIEF['referensi']}:
         blok.append('Catatan/dokumen klien berubah sesudah rangkuman ini dibuat: bila bertentangan ikuti catatan yang lebih '
                     'baru dan sebutkan di `ringkasan_pm`.')
     else:
@@ -438,8 +445,8 @@ def teks_rangkuman(slug, p):
     return '\n'.join(blok)
 
 
-def prompt_untuk(slug, jenis, p):
-    t = (TEMPLATE / f'brief-{jenis}.md').read_text()
+def prompt_untuk(slug, jenis, p, berkas=''):
+    t = (TEMPLATE / f'brief-{berkas or jenis}.md').read_text()
     if jenis == 'diagram':
         t = t.replace('{{PLATFORM}}', platform_diagram(slug))
     ganti = {'{{JUDUL}}': p.get('judul', ''), '{{KLIEN}}': p.get('klien') or '-', '{{DOMAIN}}': p.get('domain') or '-'}
@@ -598,7 +605,7 @@ def cek_referensi(slug, kerja):
 def rapikan_kerja(kerja):
     """Buang screenshot kerja & gambar yang tak dirujuk halaman mana pun; kredit foto ikut disaring."""
     shutil.rmtree(kerja / '.potret', ignore_errors=True)
-    teks = ''.join((kerja / n).read_text() for n in L.CONTOH_HALAMAN if (kerja / n).is_file())
+    teks = ''.join(x.read_text(errors='replace') for x in kerja.rglob('*') if x.suffix in ('.html', '.css', '.js') and x.is_file())
     for g in (kerja / 'aset').iterdir():
         if g.name != 'KREDIT.txt' and f'aset/{g.name}' not in teks:
             g.unlink()
@@ -606,6 +613,144 @@ def rapikan_kerja(kerja):
     if kredit.is_file():
         baris = [b for b in kredit.read_text().splitlines() if (kerja / b.split(' | ')[0]).is_file()]
         kredit.write_text(''.join(b + '\n' for b in baris)) if baris else kredit.unlink()
+
+
+DEMO_EXT = 'html|css|js|json|png|jpe?g|webp|gif|svg|ico|avif|woff2?|ttf|mp4|pdf|docx'
+DEMO_RUJUKAN = re.compile(r"""["'(=\s,]([\w./%-]+\.(?:""" + DEMO_EXT + r"""))(?=[?#"')\s>,])""", re.I)
+DEMO_MAKS_BERKAS, DEMO_MAKS_BYTE = 400, 80_000_000
+
+
+def ambil_url(url):
+    r = urllib.request.Request(url, headers={'User-Agent': 'Mozilla/5.0 (VelocityPreviewCheck)'})
+    with urllib.request.urlopen(r, timeout=20) as h:
+        return h.read(DEMO_MAKS_BYTE + 1), h.headers.get_content_type()
+
+
+def unduh_demo(url, tujuan, ambil=ambil_url):
+    """Salin demo statis (index.html + berkas sefolder yang dirujuk) ke `tujuan`. ValueError bila bukan demo statis."""
+    dasar = url[:url.rindex('/') + 1]
+    beranda = ambil(dasar)[0]
+    antre, lihat, total = [('index.html', beranda, 'text/html')], {'index.html'}, 0
+    while antre:
+        rel, isi, jenis = antre.pop(0)
+        total += len(isi)
+        if total > DEMO_MAKS_BYTE or len(lihat) > DEMO_MAKS_BERKAS:
+            raise ValueError('demo terlalu besar')
+        f = tujuan / rel
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_bytes(isi)
+        if f.suffix.lower() not in ('.html', '.css', '.js'):
+            continue
+        for m in DEMO_RUJUKAN.finditer(isi.decode('utf-8', 'replace')):
+            # rujukan di .js relatif terhadap halaman, bukan terhadap berkas .js
+            penuh = urllib.parse.urljoin(dasar + (rel if f.suffix.lower() == '.css' else ''), m.group(1))
+            nama = urllib.parse.unquote(penuh[len(dasar):])
+            if not penuh.startswith(dasar) or nama in lihat or '..' in nama or nama.startswith('/'):
+                continue
+            lihat.add(nama)
+            try:
+                b, j = ambil(penuh)
+            except OSError:
+                continue
+            # Server demo menjawab beranda (200) untuk alamat yang tidak ada
+            if (j == 'text/html') != nama.lower().endswith('.html') or b == beranda:
+                continue
+            antre.append((nama, b, j))
+
+
+def salin_demo(url, tujuan):
+    """Demo di form -> folder `tujuan`, tanpa tombol Setujui milik preview asal."""
+    shutil.rmtree(tujuan, ignore_errors=True)
+    kode = L.DEMO_RE.match(url).group(1)
+    k = L.konfig_preview()
+    if kode and k and L.preview_lokal(k):
+        shutil.copytree(Path(k['PREVIEW_DIR']) / kode, tujuan)  # utuh, termasuk berkas yang tidak ditautkan
+    else:
+        tujuan.mkdir(parents=True)
+        unduh_demo(url if url.endswith('.html') else url.rstrip('/') + '/', tujuan)
+    index = tujuan / 'index.html'
+    teks = index.read_text(errors='replace') if index.is_file() else ''
+    if '</html>' not in teks.lower() or 'wp-content/' in teks:
+        raise ValueError('bukan halaman HTML statis utuh')
+    if re.search(r"""(?:src|href)=["']/(?!/)[^"']""", teks):
+        raise ValueError('memakai alamat berkas absolut')
+    for f in tujuan.glob('*.html'):
+        html = f.read_text(errors='replace')
+        bersih = re.sub(r'<div id="vd-setuju".*?</script>\n?', '', html, flags=re.S)
+        if bersih != html:
+            f.write_text(bersih)
+    if 'id="vd-pita"' not in index.read_text():
+        index.write_text(rapikan_html(index.read_text()))
+
+
+SKEMA_LENGKAPI = {'type': 'object', 'required': ['nama_aplikasi', 'dashboard_dibuat', 'catatan'], 'properties': {
+    'nama_aplikasi': {'type': 'string'}, 'dashboard_dibuat': {'type': 'boolean'},
+    'catatan': {'type': 'array', 'items': {'type': 'string'}}}}
+
+
+def lengkapi_demo(DC, env, model, slug, p, baru):
+    """Demo tanpa tampilan sesudah login -> Claude menambah dashboard.html saja. Berkas demo di `baru` tak tersentuh:
+    Claude bekerja di salinan. Gagal = demo tetap dipakai tanpa dashboard. -> data keluaran Claude atau {}."""
+    kerja = siapkan_kerja(slug, False)
+    shutil.copytree(baru, kerja, dirs_exist_ok=True)
+    log(f'Claude ({model}) memeriksa apakah demo sudah punya tampilan sesudah login; bila belum, menambah dashboard.html.')
+    hasil = agen_contoh(DC, env, kerja, prompt_untuk(slug, 'contoh', p, 'contoh-lengkapi'), SKEMA_LENGKAPI, 60, 25, [L.folder_dok(slug)])
+    if hasil:
+        catat_pemakaian(DC, slug, 'contoh', hasil)
+    data = (hasil or {}).get('structured_output')
+    if not isinstance(data, dict) or hasil.get('is_error'):
+        log('Pemeriksaan dashboard gagal; demo dipakai tanpa halaman tambahan.')
+        data = {}
+    f = kerja / 'dashboard.html'
+    if data.get('dashboard_dibuat') and f.is_file() and '</html>' in f.read_text().lower():
+        teks = f.read_text()
+        (baru / 'dashboard.html').write_text(teks if 'id="vd-pita"' in teks else rapikan_html(teks))
+        for g in (kerja / 'aset').iterdir():
+            if f'aset/{g.name}' in teks and not (baru / 'aset' / g.name).exists():
+                (baru / 'aset').mkdir(exist_ok=True)
+                shutil.copy2(g, baru / 'aset' / g.name)
+    shutil.rmtree(kerja, ignore_errors=True)
+    return data
+
+
+def contoh_dari_demo(DC, env, model, slug, p, url, baru, dari):
+    """Referensi di form klien = demo Velocity -> demo itu sendiri jadi contoh tampilan, bukan ditiru ulang (user 25 Des:
+    PM & klien melihat dua web yang mirip tapi beda). Yang dibuat Claude hanya dashboard bila demo belum punya."""
+    mulai = time.time()
+    log(f"Demo disalin: {sum(1 for x in baru.rglob('*') if x.is_file())} berkas, "
+        f"halaman {', '.join(sorted(x.name for x in baru.glob('*.html')))}.")
+    platform = L.platform_contoh(slug)
+    perlu = platform == 'laravel' and not (baru / 'dashboard.html').is_file()
+    data = lengkapi_demo(DC, env, model, slug, p, baru) if perlu else {}
+    (baru / 'aset').mkdir(exist_ok=True)
+    d = L.folder_contoh(slug)
+    if d.is_dir():
+        d.rename(d.with_name(f"contoh.{datetime.now().strftime('%Y%m%d-%H%M%S')}.bak"))
+    baru.rename(d)
+    tambah = perlu and (d / 'dashboard.html').is_file()
+    catatan = [f'Tampilan ini salinan demo di form klien: {url}'] + [str(c) for c in data.get('catatan') or []]
+    arahan = (p.get('contoh_arahan') or '').strip()
+    if arahan:
+        catatan.append('Arahan PM belum diterapkan pada halaman demo; pakai "Revisi dengan arahan" bila perlu.')
+    dom = L.REF_RE.match(url).group(1).lower()
+    L.tulis_json(L.folder(slug) / 'contoh.json', {
+        'nama_aplikasi': data.get('nama_aplikasi') or p.get('judul') or slug, 'platform': platform, 'catatan': catatan,
+        'aset': sorted(x.name for x in (d / 'aset').iterdir()), 'waktu': L.sekarang(), 'model': model, 'arahan': arahan,
+        'brief_versi': dari, 'demo': url, 'referensi': {'situs': [dom], 'dibuka': [dom], 'peta': []},
+    })
+    # Demo di velocity.ai.id: tautan yang sudah dipegang klien tetap dipakai, bukan alamat kedua
+    kode = L.DEMO_RE.match(url).group(1)
+    if kode and not p.get('contoh_kode') and not L.slug_dari_kode(kode):
+        L.ubah_proyek(slug, lambda x: x.setdefault('contoh_kode', kode))
+    for c in catatan:
+        log(f'  • {c}')
+    log(f"SELESAI dalam {round(time.time() - mulai)} dtk. " + ('dashboard.html ditambahkan.' if tambah else 'Tanpa halaman tambahan.'))
+    L.catat(slug, 'Claude', 'memakai demo di form klien sebagai contoh tampilan' + (' + menambah dashboard' if tambah else ''))
+    if L.konfig_preview():
+        log('Menerbitkan ke server preview…')
+        t = L.terbitkan_contoh(slug)
+        log(f"Tayang: {t['url']}" if t['ok'] else f"GAGAL terbit: {t['galat']}")
+    return 0
 
 
 def buat_contoh(DC, env, opus, slug, p, prompt, dari):
@@ -788,6 +933,9 @@ def revisi_contoh(DC, env, opus, slug, p, halaman, arahan=None):
     asal = L.folder_contoh(slug)
     arahan = arahan if otomatis else (p.get('contoh_arahan') or '').strip()
     target = [n for n in L.CONTOH_HALAMAN if (asal / n).is_file() and halaman in ('semua', n)]
+    if L.contoh_demo(slug, p):  # demo punya halaman lain (fitur-1.html, admin.html)
+        target += sorted(x.name for x in asal.glob('*.html') if x.name not in L.CONTOH_HALAMAN and x.name != 'konsep.html')
+    label = {n: L.CONTOH_HALAMAN.get(n, n) for n in target}
     if not arahan or not target:
         log('GAGAL: revisi butuh contoh yang sudah ada dan arahan PM')
         return 1
@@ -797,12 +945,12 @@ def revisi_contoh(DC, env, opus, slug, p, halaman, arahan=None):
     platform = 'WordPress (beranda situs)' if L.platform_contoh(slug) == 'wordpress' else 'Laravel + Vue (landing + dashboard)'
     ganti = {'{{JUDUL}}': p.get('judul', ''), '{{KLIEN}}': p.get('klien') or '-', '{{PLATFORM}}': platform,
              '{{ARAHAN}}': arahan, '{{TANGGAL}}': datetime.now().strftime('%d-%m-%Y'), '{{ALAT}}': str(ALAT_CONTOH),
-             '{{BERKAS}}': '\n'.join(f'- `{n}` ({L.CONTOH_HALAMAN[n]}, {len(sebelum[n]) // 1024} KB)' for n in target),
+             '{{BERKAS}}': '\n'.join(f'- `{n}` ({label[n]}, {len(sebelum[n]) // 1024} KB)' for n in target),
              '{{ASET}}': '\n'.join(f'  - `{t}` = dokumen klien "{a}"' for a, t in aset) or '  - (tidak ada)'}
     prompt = (TEMPLATE / 'brief-contoh-revisi.md').read_text()
     for k, v in ganti.items():
         prompt = prompt.replace(k, v)
-    log(f"Claude ({opus}) merevisi contoh tampilan: {', '.join(L.CONTOH_HALAMAN[n] for n in target)}.")
+    log(f"Claude ({opus}) merevisi contoh tampilan: {', '.join(label[n] for n in target)}.")
     log(f'Arahan: {arahan[:300]}')
     log('Mode revisi: hanya bagian yang diminta disunting, lalu dicek di browser. Biasanya 2–6 menit.')
     mulai = time.time()
@@ -840,11 +988,11 @@ def revisi_contoh(DC, env, opus, slug, p, halaman, arahan=None):
                                                       'biaya_usd': biaya}])
     L.tulis_json(L.folder(slug) / 'contoh.json', info)
     log(f"SELESAI dalam {round(time.time() - mulai)} dtk (setara API ${biaya}). Diubah: "
-        f"{', '.join(L.CONTOH_HALAMAN[n] for n in berubah)}.")
+        f"{', '.join(label[n] for n in berubah)}.")
     for c in catatan:
         log(f'  • {c}')
     L.catat(slug, 'Claude', ('memperbaiki kemiripan contoh dengan referensi (' if otomatis else 'merevisi contoh tampilan (')
-            + ', '.join(L.CONTOH_HALAMAN[n] for n in berubah) + ')')
+            + ', '.join(label[n] for n in berubah) + ')')
     if otomatis:
         return 0
     perbaiki_kemiripan(DC, env, opus, slug, p, putaran=0)
@@ -895,6 +1043,17 @@ def jalankan(DC, env, opus, slug, jenis, p):
     bahan_cek = L.poin_rangkuman(slug) if jenis == 'cek' else None
     sidik_cek = L.sidik_cek(slug, bahan_cek) if bahan_cek else ''
     if jenis == 'contoh':
+        demo = L.demo_form(slug, p)
+        if demo:
+            baru = L.folder(slug) / 'contoh-demo'
+            log(f'Referensi di form klien adalah demo Velocity: {demo}')
+            try:
+                salin_demo(demo, baru)
+            except (OSError, ValueError) as e:
+                shutil.rmtree(baru, ignore_errors=True)
+                log(f'Demo tidak bisa disalin ({e}); contoh dibuat Claude dengan meniru demo itu.')
+            else:
+                return contoh_dari_demo(DC, env, opus, slug, p, demo, baru, dari)
         return buat_contoh(DC, env, opus, slug, p, prompt, dari)
     if jenis in ('saran', 'rangkuman', 'diagram', 'cek'):  # rangkum/bandingkan/ERD cukup Sonnet (10 Nov 2026)
         opus = 'claude-sonnet-5-5'

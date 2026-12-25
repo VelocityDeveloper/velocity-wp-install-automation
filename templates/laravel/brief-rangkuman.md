@@ -81,6 +81,8 @@ Catatan Teknis:
 {{KONTEN}}
 (Untuk rangkuman: bila bersekat/page builder, sebut singkat di "4. Tambahan Fitur" dengan bahasa klien, mis. "Admin dapat mengubah teks beranda, FAQ, dan cara order sendiri".)
 
+{{REFERENSI}}
+
 <catatan_diskusi>
 {{CATATAN}}
 </catatan_diskusi>

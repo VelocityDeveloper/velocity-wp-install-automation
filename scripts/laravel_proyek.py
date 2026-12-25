@@ -28,6 +28,7 @@ import time
 import xml.etree.ElementTree as ET
 import zipfile
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from urllib.parse import parse_qs, quote
 
@@ -397,7 +398,7 @@ def catat(slug, oleh, aksi):
 BAGIAN_BRIEF = {'catatan': 'catatan', 'dokumen': 'dokumen klien', 'prd': 'PRD.md', 'design': 'DESIGN.md',
                 'database': 'relasi database', 'flowchart': 'flowchart', 'konten': 'kebutuhan konten',
                 'referensi': 'referensi desain', 'rangkuman': 'rangkuman klien'}
-BAHAN_KELUARAN = {'saran': ('catatan', 'dokumen'), 'rangkuman': ('catatan', 'dokumen', 'konten'),
+BAHAN_KELUARAN = {'saran': ('catatan', 'dokumen'), 'rangkuman': ('catatan', 'dokumen', 'konten', 'referensi'),
                   'prd': ('catatan', 'dokumen', 'konten', 'rangkuman'),
                   'contoh': ('catatan', 'dokumen', 'prd', 'design', 'referensi'), 'estimasi': ('prd', 'design', 'database', 'konten')}
 
@@ -752,6 +753,7 @@ def detail(slug):
         'contoh_platform': platform_contoh(slug),
         'referensi': situs_referensi(slug, p),
         'referensi_desain': info_referensi(slug, p),
+        'demo_form': demo_form(slug, p),
         'dokumen': daftar_dok(slug),
         'brief': info_versi_brief(slug, p),
         'kalibrasi': kalibrasi_agen(),
@@ -1665,7 +1667,7 @@ def info_contoh(slug):
     ada = [n for n in CONTOH_HALAMAN if (folder_contoh(slug) / n).is_file()]
     if not data or 'index.html' not in ada:
         return None
-    return {**data, 'platform': data.get('platform') or 'laravel', 'platform_kini': platform_contoh(slug),
+    return {**data, 'demo': contoh_demo(slug), 'platform': data.get('platform') or 'laravel', 'platform_kini': platform_contoh(slug),
             'halaman': [{'nama': n, 'label': CONTOH_HALAMAN[n], 'ukuran': (folder_contoh(slug) / n).stat().st_size}
                         for n in ada],
             'bisa_terbit': bool(konfig_preview()), 'acc': info_acc(slug)}
@@ -1691,28 +1693,106 @@ def _ref_terdeteksi(slug, p):
     return hasil
 
 
+# Kolom "website yang ingin dicontoh" di FORM ISIAN klien (25 Des): dibaca langsung dari folder On Progress; tanpa
+# relasi/form di sana, dari Dokumen klien. Isian klien berhenti di teks bawaan template sesudah kolom itu.
+FORM_REF_RE = re.compile(r'INGIN\s+DICONTOH.*?ALAMAT\s+WEB\w*\s*:?(.*?)(?=\((?:desain bisa mengikuti|setelah web jadi)|'
+                         r'Contoh\s+Jawaban|WARNA\s+TEMA|FORM\s*4|\Z)', re.S | re.I)
+FORM_REF_CONTOH = ('alamatwebcontoh.', 'namadomain.com', 'suryagrup.com')
+
+
+def _url_sama(url):
+    return re.sub(r'^https?://(www\.)?|/(index\.html)?$', '', url.lower())
+
+
+@lru_cache(maxsize=512)
+def _baca_form_ref(folder_form, sidik):
+    """sidik = (nama, mtime, ukuran) tiap berkas, supaya form hanya diurai ulang bila isi folder berubah."""
+    from client_form import berkas_form, extract_text
+    kosong = None  # form susulan yang kolomnya kosong tidak menghapus referensi dari form sebelumnya
+    for b in sorted(berkas_form(folder_form), key=lambda x: x.stat().st_mtime, reverse=True):
+        m = FORM_REF_RE.search('\n'.join(extract_text(b)))
+        if not m:
+            continue
+        isi = ' '.join(re.sub(r'HYPERLINK\s+"[^"]*"|\.{4,}', ' ', m.group(1)).split())
+        ket = isi[:200] if len(re.sub(r'[\W\d_]', '', REF_RE.sub('', isi))) >= 8 else ''
+        situs = {}
+        for x in REF_RE.finditer(m.group(1)):
+            dom = x.group(1).lower().removeprefix('www.')
+            url = f'https://{dom}{(x.group(2) or "").rstrip(".")}'
+            if not any(c in dom for c in FORM_REF_CONTOH):
+                situs.setdefault(_url_sama(url), {'domain': dom, 'url': url, 'ket': ket, 'asal': 'form'})
+        hasil = {'berkas': b.name, 'waktu': int(b.stat().st_mtime), 'situs': list(situs.values())}
+        if situs:
+            return hasil
+        kosong = kosong or hasil
+    return kosong
+
+
+def referensi_form(slug, p):
+    """-> {berkas, waktu, situs} dari form klien terbaru, atau None bila form/kolomnya tidak ada."""
+    for d in ([ON_PROGRESS / p['onprogress']] if p.get('onprogress') else []) + [folder_dok(slug)]:
+        try:
+            sidik = tuple(sorted((e.name, e.stat().st_mtime_ns, e.stat().st_size) for e in os.scandir(d) if e.is_file()))
+            hasil = _baca_form_ref(str(d), sidik)
+        except OSError:
+            continue
+        if hasil:
+            return hasil
+    return None
+
+
 # Field "Referensi desain" di tab Brief (15 Okt): PM menambah link + keterangan, menghapus link yang salah terdeteksi,
 # atau menandai desain diserahkan ke tim. proyek.json `referensi_desain` {tambahan[{url, ket}], abaikan[domain], diserahkan}.
 REF_MAKS = 8
 
 
 def info_referensi(slug, p=None):
-    """-> {situs (yang dipakai agen), terdeteksi, tambahan, abaikan, diserahkan, oleh, waktu}"""
+    """-> {situs (yang dipakai agen), form, terdeteksi, tambahan, abaikan, diserahkan, oleh, waktu}
+    Form klien berisi link -> link lain di bahan (terdeteksi) baru dipakai bila PM memilihnya (jadi tambahan)."""
     p = p if p is not None else baca_json(folder(slug) / 'proyek.json', {})
     r = p.get('referensi_desain') or {}
     abaikan = r.get('abaikan') or []
-    terdeteksi = _ref_terdeteksi(slug, p)
+    form = referensi_form(slug, p)
+    dari_form = form['situs'] if form else []
     tambahan = [{'domain': REF_RE.match(x['url'].lower()).group(1).removeprefix('www.'), 'url': x['url'],
                  'ket': x.get('ket') or '', 'asal': 'pm'} for x in r.get('tambahan') or []]
-    situs = [] if r.get('diserahkan') else (tambahan + [x for x in terdeteksi if x['domain'] not in abaikan
-                                                         and all(t['domain'] != x['domain'] for t in tambahan)])[:REF_MAKS]
-    return {'situs': situs, 'terdeteksi': terdeteksi, 'tambahan': tambahan, 'abaikan': abaikan,
+    url_pm = {_url_sama(x['url']) for x in tambahan}
+    terdeteksi = [x for x in _ref_terdeteksi(slug, p) if all(t['domain'] != x['domain'] for t in tambahan + dari_form)]
+    situs = [] if r.get('diserahkan') else ([x for x in dari_form if x['domain'] not in abaikan and _url_sama(x['url']) not in url_pm]
+                                            + tambahan + [x for x in terdeteksi if not dari_form
+                                                          and x['domain'] not in abaikan])[:REF_MAKS]
+    return {'situs': situs, 'form': form and {**form, 'situs': [{**x, 'pm': _url_sama(x['url']) in url_pm} for x in dari_form]},
+            'terdeteksi': terdeteksi, 'tambahan': tambahan, 'abaikan': abaikan,
             'diserahkan': bool(r.get('diserahkan')), 'oleh': r.get('oleh'), 'waktu': r.get('waktu')}
 
 
 def situs_referensi(slug, p=None):
-    """-> [{domain, url, ket, asal}] yang wajib dibuka agen: tambahan PM + yang terdeteksi di catatan/dokumen klien."""
+    """-> [{domain, url, ket, asal}] yang wajib dibuka agen: form klien, tambahan PM, lalu (tanpa link di form) yang disebut di bahan."""
     return info_referensi(slug, p)['situs']
+
+
+# Demo HTML statis buatan Velocity. Demo tema di velocitydeveloper.com (WordPress) bukan berkas statis, jadi tidak termasuk.
+DEMO_RE = re.compile(r'https://(?:[a-z0-9-]+\.velocitygrafis\.com|velocity\.ai\.id/preview/([a-z0-9-]{3,60}))(?:/|$)', re.I)
+
+
+def demo_form(slug, p=None):
+    """URL demo Velocity di kolom referensi form klien (dipakai langsung sebagai contoh tampilan, 25 Des), atau ''."""
+    i = info_referensi(slug, p)
+    if i['diserahkan'] or not i['form']:
+        return ''
+    return next((x['url'] for x in i['form']['situs'] if DEMO_RE.match(x['url'])
+                 and (x['pm'] or x['domain'] not in i['abaikan'])), '')
+
+
+def contoh_demo(slug, p=None):
+    """URL demo bila contoh tampilan project ini = demo di form klien: disalin dari sana, atau form menunjuk preview project
+    ini sendiri. Contoh itulah acuan agen; peta referensi lama tidak dipakai lagi. '' bila bukan."""
+    dari = (baca_json(folder(slug) / 'contoh.json', {}) or {}).get('demo')
+    if dari:
+        return dari
+    p = p if p is not None else baca_json(folder(slug) / 'proyek.json', {})
+    url = demo_form(slug, p) if p.get('contoh_kode') else ''
+    return url if url and DEMO_RE.match(url).group(1) == p['contoh_kode'] else ''
 
 
 def bersihkan_referensi(x):
@@ -1781,8 +1861,8 @@ def gambar_dok_referensi(slug, maks=12):
     return hasil
 
 
-# ACC desain (15 Okt): PM (1 klik, keterangan opsional) + klien (tombol "Setuju" di halaman preview velocity.ai.id)
-# sebelum Install. ACC terikat ke versi contoh (contoh.json `waktu`): contoh dibuat ulang/direvisi -> ACC gugur.
+# ACC desain: PM (1 klik, keterangan opsional) wajib sebelum Install; klien (tombol "Setuju" di halaman preview
+# velocity.ai.id) hanya catatan, tidak mengunci (perintah user 25 Des 2026). ACC terikat ke versi contoh (contoh.json `waktu`): contoh dibuat ulang/direvisi -> ACC gugur.
 def info_acc(slug, p=None):
     p = p if p is not None else baca_json(folder(slug) / 'proyek.json', {})
     waktu = (baca_json(folder(slug) / 'contoh.json', {}) or {}).get('waktu')
@@ -1791,7 +1871,7 @@ def info_acc(slug, p=None):
     for peran in ('pm', 'klien'):
         if acc.get(peran):
             hasil[peran] = {**acc[peran], 'gugur': acc[peran].get('contoh_waktu') != waktu}
-    hasil['sah'] = bool(waktu) and all(hasil.get(k) and not hasil[k]['gugur'] for k in ('pm', 'klien'))
+    hasil['sah'] = bool(waktu and hasil.get('pm') and not hasil['pm']['gugur'])
     return hasil
 
 
@@ -1861,7 +1941,7 @@ def path_contoh(slug, nama):
     """Berkas mockup untuk pratinjau di dashboard (index.html, dashboard.html, aset/gambar-N.ext) atau None."""
     # demo buatan sesi Claude memakai app.css/app.js/konsep.html terpisah di akar contoh/ (+ gambar di contoh/img/)
     if nama not in CONTOH_HALAMAN and not re.fullmatch(r'aset/(gambar|foto)-\d{1,2}\.(png|jpe?g|webp|gif)', nama or '') \
-            and not re.fullmatch(r'(img/)?[A-Za-z0-9_-]{1,60}\.(css|js|html|png|jpe?g|webp)', nama or ''):  # img/ = gambar demo sesi Claude
+            and not re.fullmatch(r'((img|foto)/)?[A-Za-z0-9_-]{1,60}\.(css|js|html|png|jpe?g|webp)', nama or ''):  # img/, foto/ = gambar demo sesi Claude
         return None
     p = folder_contoh(slug) / nama
     return p if p.is_file() else None

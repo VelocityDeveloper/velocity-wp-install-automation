@@ -102,7 +102,7 @@ const PESAN = {
   payload_too_large: 'Terlalu besar (dokumen maks 25 MB).',
   contoh_belum_ada: 'Buat contoh tampilan dulu.',
   url_tidak_sah: 'Link referensi tidak valid. Tulis alamat situs, mis. alibaba.com atau https://alibaba.com/produk.',
-  desain_belum_acc: 'Contoh tampilan belum di-ACC PM dan klien (tab Brief → Contoh tampilan → ACC desain).',
+  desain_belum_acc: 'Contoh tampilan belum di-ACC PM (tab Brief → Contoh tampilan → ACC desain).',
   acc_cek_kosong: 'Centang dulu bahwa contoh sudah dicocokkan dengan rangkuman/referensi.',
   acc_bukti_kosong: 'Tulis bukti persetujuan klien (siapa, lewat apa, kapan).',
   acc_pm_dulu: 'ACC PM dulu sebelum mencatat ACC klien.',

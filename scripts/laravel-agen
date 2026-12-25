@@ -306,11 +306,15 @@ def bahan_contoh(p, app_dir, fitur, f):
     """Salin contoh tampilan terbaru ke docs/contoh/ (tidak di-commit) dan beri tahu agen halaman mana yang jadi acuan;
     beri peringatan bila brief berubah sesudah contoh dibuat."""
     halaman = halaman_contoh(p, fitur, f)
-    if not halaman:
-        return ''
     slug = p['slug']
     src = L.folder_contoh(slug)
     info = L.baca_json(L.folder(slug) / 'contoh.json', {}) or {}
+    demo = L.contoh_demo(slug, p)
+    # Contoh = demo di form klien (25 Des): halaman lainnya (fitur-1.html, admin.html) juga sudah disepakati klien
+    lain = sorted(x.name for x in src.glob('*.html') if x.name not in L.CONTOH_HALAMAN and x.name != 'konsep.html') \
+        if demo and info.get('platform', 'laravel') == 'laravel' else []
+    if not halaman and not lain:
+        return ''
     tujuan = app_dir / 'docs' / 'contoh'
     shutil.rmtree(tujuan, ignore_errors=True)
     shutil.copytree(src, tujuan)
@@ -322,12 +326,14 @@ def bahan_contoh(p, app_dir, fitur, f):
             fh.write('\n/docs/contoh/\n')
     usang = L.info_versi_brief(slug, p)['keluaran'].get('contoh', {}).get('usang') or []
     waktu = datetime.fromtimestamp(info['waktu']).strftime('%d %b %H:%M') if info.get('waktu') else '?'
-    log(f"contoh tampilan disertakan: {', '.join(halaman)} (brief v{info.get('brief_versi', '?')}"
+    log(f"contoh tampilan disertakan: {', '.join(halaman + lain)} (brief v{info.get('brief_versi', '?')}"
         + (f", usang: {', '.join(usang)})" if usang else ')'))
     t = ('### Contoh tampilan untuk klien (acuan visual — WAJIB diikuti)\n\n'
          f"Mockup yang sudah dipamerkan ke klien (dibuat {waktu}, brief v{info.get('brief_versi', '?')}), disalin ke "
          '`docs/contoh/` (tidak di-commit). Read berkas berikut sebelum membuat tampilannya:\n'
-         + '\n'.join(f"- `docs/contoh/{n}` — {L.CONTOH_HALAMAN.get(n, n)}" for n in halaman) + '\n\n'
+         + '\n'.join(f"- `docs/contoh/{n}` — {L.CONTOH_HALAMAN.get(n, n)}" for n in halaman)
+         + ('\n' if halaman and lain else '')
+         + '\n'.join(f"- `docs/contoh/{n}` — halaman lain di demo klien; pakai bila sesuai dengan fitur ini" for n in lain) + '\n\n'
          'Tiru susunan seksi, urutan, komposisi hero/kolom, hierarki teks, jarak, dan gaya komponennya ke Vue memakai '
          'komponen & token tema yang ada (jangan menyalin CSS mentah). Warna/font/radius tetap mengikuti token DESIGN.md '
          'yang berlaku; teks & angka di mockup hanya ilustrasi (ambil dari data/terjemahan aplikasi); pita '
@@ -336,7 +342,7 @@ def bahan_contoh(p, app_dir, fitur, f):
         t += (f"\n⚠ Contoh ini dibuat SEBELUM perubahan brief berikut: {', '.join(usang)}. Bila bertentangan (warna, "
               'menu, isi seksi), ikuti Bahan dokumen di atas; sisanya tetap ikuti susunan contoh.\n')
     # 15 Okt (user): referensi klien = acuan UTAMA, contoh Claude hanya pelengkap (kadang kurang tepat meniru)
-    peta = [x for x in (info.get('referensi') or {}).get('peta') or [] if x.get('halaman') in halaman]
+    peta = [] if demo else [x for x in (info.get('referensi') or {}).get('peta') or [] if x.get('halaman') in halaman]
     if peta:
         K = muat('laravel_kemiripan', HERE / 'laravel-kemiripan')
         baris = []
