@@ -5277,7 +5277,7 @@ class Handler(BaseHTTPRequestHandler):
                           '/api/servers/pantau/akun', '/api/servers/pantau/karantina', '/api/servers/pantau/judol',
                           '/api/servers/pantau/tinjau', '/api/servers/pantau/judol-tinjau',
                           '/api/servers/cms/scan', '/api/servers/cms/scan/akun',
-                          '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani',
+                          '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek', '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani', '/api/servers/cms/php83',
                           '/api/servers/guard/celah/scan', '/api/servers/guard/insiden',
                           '/api/ai/models', '/api/ai/models/test', '/api/ai/models/set-default',
                           '/api/ai/content/run', '/api/ai/claude-akun', '/api/ai/claude-akun-telegram')
@@ -5398,7 +5398,7 @@ class Handler(BaseHTTPRequestHandler):
                 self._send_json(obj, kode)
                 return
             if path in ('/api/servers/cms/scan', '/api/servers/cms/scan/akun', '/api/servers/cms/jadwal', '/api/servers/cms/perbaiki', '/api/servers/cms/perbaiki/cek',
-                        '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani'):
+                        '/api/servers/cms/suspend/cek', '/api/servers/cms/tangani', '/api/servers/cms/php83'):
                 # Scan hanya membaca server; perbaiki MENGUBAH situs klien (update plugin/tema/inti). Origin wajib = Host
                 origin = urlparse(self.headers.get('Origin') or '').netloc
                 if origin and origin != (self.headers.get('Host') or ''):
@@ -5409,6 +5409,7 @@ class Handler(BaseHTTPRequestHandler):
                              '/api/servers/cms/perbaiki': server_cms.perbaiki_mulai,
                              '/api/servers/cms/perbaiki/cek': server_cms.perbaiki_cek,
                              '/api/servers/cms/suspend/cek': server_cms.suspend_cek,
+                             '/api/servers/cms/php83': server_cms.php83_cek,
                              '/api/servers/cms/tangani': server_cms.cms_tangani.aksi}[path](payload)
                 self._send_json(obj, kode)
                 return

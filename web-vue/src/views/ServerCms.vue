@@ -51,6 +51,9 @@ const PESAN = {
   bukan_pemegang: 'Situs ini sudah tidak Anda pegang (lewat 24 jam, diambil alih, atau dibuka lagi oleh scan). Ambil dulu.',
   alasan_wajib: 'Isi alasannya dulu.',
   tidak_rentan: 'Situs ini tidak punya kerentanan atau PHP usang menurut scan terakhir.',
+  cek_php_sedang_jalan: 'Masih ada cek PHP 8.3 lain yang berjalan. Coba lagi sebentar.',
+  php83_tidak_ada: 'PHP 8.3 tidak terpasang di server ini.',
+  cek_php_gagal: 'Pemeriksaan kode gagal dijalankan di server.',
   akun_disuspend: 'Akun hosting sedang disuspend (database terkunci) — tidak dikerjakan.',
 }
 const pesanGalat = (e) => PESAN[e] || e || 'gagal'
@@ -73,6 +76,12 @@ const KET_LUAR = 'Bukan dari wordpress.org (premium/kustom). Perlu lisensi aktif
 const KET_PHP = {
   usang: 'PHP ini tidak lagi mendapat tambalan keamanan. Naikkan ke PHP 8.3, tetapi uji tema & plugin dulu: tema lama bisa error fatal.',
   segera: 'Dukungan keamanan PHP ini habis kurang dari 90 hari lagi. Rencanakan naik ke PHP 8.3.',
+}
+// Hasil tombol "Cek siap PHP 8.3" (kode tema & plugin aktif dibaca, tidak dijalankan)
+const SIAP = {
+  siap: { label: 'Siap PHP 8.3', kelas: 'hijau', ket: 'Tidak ada masalah di kode tema & plugin aktif. Tetap buka halaman situs sesudah PHP dinaikkan: sebagian error baru muncul saat halaman dibuka.' },
+  ragu: { label: 'Belum pasti', kelas: 'kuning', ket: 'Ada yang tidak bisa dipastikan dari kode saja. Lihat daftarnya, lalu uji halaman situs saat PHP dinaikkan.' },
+  perlu: { label: 'Perlu perbaikan', kelas: 'merah', ket: 'Ada kode yang error di PHP 8.3 saat dijalankan. Perbaiki atau perbarui dulu sebelum menaikkan PHP.' },
 }
 
 function tingkatServer(s) {
@@ -273,6 +282,22 @@ async function ambilSitus(s) {
   if (paksa && !(await konfirmasi({ judul: `Ambil alih ${alamat(s)}?`, teks: `${ketTangani(s.tangani)}. Pastikan sudah bicara dengan ${s.tangani.oleh} agar tidak dikerjakan dua kali.`, tombol: 'Ambil alih' }))) return
   const galat = await kirimTangani(s, { aksi: 'ambil', paksa })
   Object.assign(pesan, { teks: galat || `${alamat(s)} sekarang Anda kerjakan.`, galat: !!galat })
+}
+const cekPhp = ref(new Set()) // path yang sedang dicek
+async function cekPhp83(s) {
+  if (!oleh.value.trim()) { Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true }); return }
+  const data = detail.value
+  cekPhp.value = new Set(cekPhp.value).add(s.path)
+  try {
+    const { php83 } = await kirim('/api/servers/cms/php83', { server: data.host, path: s.path, oleh: oleh.value.trim() })
+    data.situs.find((x) => x.path === s.path).php83 = php83
+    if (php83.status !== 'siap') buka.value = new Set(buka.value).add(s.path)
+    Object.assign(pesan, { teks: `${alamat(s)}: ${SIAP[php83.status].label}. ${SIAP[php83.status].ket}`, galat: false })
+  } catch (e) {
+    Object.assign(pesan, { teks: `Cek PHP 8.3 ${alamat(s)} gagal: ${pesanGalat(e.message)}`, galat: true })
+  } finally {
+    const sisa = new Set(cekPhp.value); sisa.delete(s.path); cekPhp.value = sisa
+  }
 }
 async function simpanUbah() {
   if (perluAlasan.value && !ubah.alasan.trim()) { ubah.galat = PESAN.alasan_wajib; return }
@@ -731,6 +756,11 @@ const cacheHasil = new Map()
                         {{ s.versi }}
                         <span v-if="intiUsang(s)" class="lencana kuning" :title="`Versi terbaru ${terbaru}`">USANG</span>
                         <small v-if="s.php" class="blok"><span v-if="s.php_status" class="lencana" :class="s.php_status === 'usang' ? 'merah' : 'kuning'" :title="KET_PHP[s.php_status]">PHP {{ s.php }} {{ s.php_status === 'usang' ? 'USANG' : 'SEGERA HABIS' }}</span><span v-else class="redup">PHP {{ s.php }}</span></small>
+                        <template v-if="s.php_status">
+                          <small v-if="s.php83" class="blok"><span class="lencana" :class="SIAP[s.php83.status].kelas" :title="`${SIAP[s.php83.status].ket} Dicek ${tanggalWaktu(s.php83.t)} oleh ${s.php83.oleh}.`">{{ SIAP[s.php83.status].label }}</span></small>
+                          <button type="button" class="tombol garis kecil cek-php" :disabled="cekPhp.has(s.path)" :aria-busy="cekPhp.has(s.path)" :aria-label="`Cek siap PHP 8.3 ${alamat(s)}`" @click="cekPhp83(s)">
+                            <span v-if="cekPhp.has(s.path)" class="putar" aria-hidden="true" /> {{ cekPhp.has(s.path) ? 'Mengecek…' : s.php83 ? 'Cek ulang' : 'Cek siap PHP 8.3' }}</button>
+                        </template>
                       </td>
                       <td class="sel-lencana">
                         <template v-if="s.ids.length">
@@ -755,7 +785,7 @@ const cacheHasil = new Map()
                       <td class="kanan">
                         <button v-if="sedangDiperbaiki(s)" type="button" class="tombol kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }}</button>
                         <button v-else-if="bisaDiperbaiki(rencanaSitus(s))" type="button" class="tombol kecil" :disabled="proses" @click="bukaPerbaiki(s, false)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki</button>
-                        <button v-if="s.temuan.length" type="button" class="tombol garis kecil" :aria-expanded="buka.has(s.path)" @click="alihBuka(s.path)">{{ buka.has(s.path) ? 'Tutup' : 'Rincian' }}</button>
+                        <button v-if="s.temuan.length || (s.php_status && s.php83)" type="button" class="tombol garis kecil" :aria-expanded="buka.has(s.path)" @click="alihBuka(s.path)">{{ buka.has(s.path) ? 'Tutup' : 'Rincian' }}</button>
                       </td>
                     </tr>
                     <tr v-if="buka.has(s.path)" class="baris-rinci">
@@ -768,6 +798,16 @@ const cacheHasil = new Map()
                         </ul>
                         <button v-if="jobPerbaiki?.user === s.user" type="button" class="tombol garis kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }} akun {{ s.user }}</button>
                         <button v-else-if="situsAkun(s.user).length > 1" type="button" class="tombol garis kecil" :disabled="proses" @click="bukaPerbaiki(s, true)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki semua situs akun {{ s.user }} ({{ situsAkun(s.user).length }})</button>
+                        <div v-if="s.php_status && s.php83" class="rinci-komp">
+                          <div class="rinci-kepala"><span class="lencana" :class="SIAP[s.php83.status].kelas">{{ SIAP[s.php83.status].label }}</span> <b>Kesiapan PHP 8.3</b>
+                            <span class="redup">{{ angka(s.php83.berkas) }} berkas dibaca · {{ tanggalWaktu(s.php83.t) }} · {{ s.php83.oleh }}</span>
+                            <small class="redup blok">{{ SIAP[s.php83.status].ket }}<template v-if="!s.php83.aktif_diketahui"> Plugin/tema yang aktif tidak terbaca, jadi semua yang terpasang diperiksa.</template></small></div>
+                          <ul v-if="s.php83.temuan.length" class="daftar-vuln">
+                            <li v-for="(x, i) in s.php83.temuan" :key="i"><span class="lencana" :class="x.pasti ? 'merah' : 'kuning'">{{ x.pasti ? 'Pasti error' : 'Mungkin' }}</span>{{ x.masalah }}
+                              <small class="redup blok">{{ x.bagian }}<template v-if="x.berkas"> · <code>{{ x.berkas }}:{{ x.baris }}</code></template></small></li>
+                          </ul>
+                          <small v-if="s.php83.jumlah > s.php83.temuan.length" class="redup">+{{ angka(s.php83.jumlah - s.php83.temuan.length) }} temuan lain tidak ditampilkan</small>
+                        </div>
                         <div v-for="t in s.temuan" :key="t.jenis + t.slug" class="rinci-komp">
                           <div class="rinci-kepala">
                             <span class="lencana abu">{{ JENIS[t.jenis] }}</span>
@@ -1062,7 +1102,7 @@ tr.dibuka td { border-bottom-color: transparent; }
 .daftar-vuln a { color: var(--teks); }
 .kecil-teks { font-size: 12.5px; }
 .sel-tangani { min-width: 120px; max-width: 210px; overflow-wrap: anywhere; }
-.sel-tangani .tombol { margin-top: 5px; }
+.sel-tangani .tombol, .cek-php { margin-top: 5px; }
 .riwayat-tangani { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 3px; }
 .form-tangani, .form-tangani label { display: grid; gap: 6px; }
 .form-tangani { gap: 14px; }

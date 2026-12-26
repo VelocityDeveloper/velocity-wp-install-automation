@@ -30,6 +30,7 @@ from pathlib import Path
 import cms_tangani
 
 AGEN = Path(__file__).resolve().parent.parent / 'scripts' / 'server_cms_agent.py'
+CEK_PHP83 = AGEN.with_name('cek_php83.php')
 AGEN_PERBAIKI = AGEN.with_name('server_cms_perbaiki.py')
 BATAS_PERBAIKI = 3600
 MAKS_PERBAIKI = 30  # situs per sekali jalan (sama dengan batas di agen)
@@ -46,6 +47,7 @@ UA = 'Mozilla/5.0 (X11; Linux x86_64) VelocityDashboard/1.0 (+https://velocityde
 BATAS_SSH = 900
 PEKERJA_API = 6
 SUSPEND_DIR = CMS_DIR / 'suspend'  # <host>.json: {akun: {user: {s: bool, t: epoch}}}
+PHP83_DIR = CMS_DIR / 'php83'  # <host>.json: {path: hasil 'Cek siap PHP 8.3' terakhir}
 JADWAL = CMS_DIR / 'jadwal.json'  # {host: {harian, terakhir}}
 JAM_JADWAL = (2, 0)  # WIB, sesudah scan antivirus 01:30
 TINGKAT_HURUF = {'c': 'kritis', 'h': 'tinggi', 'm': 'sedang', 'l': 'rendah', 'n': 'rendah'}
@@ -855,7 +857,65 @@ def detail(host):
     data = _baca_hasil(host) or {'host': host, 'belum': True}
     for s in data.get('situs') or []:
         s['php_status'] = cms_tangani.php_status(s.get('php'))
+    siap = _baca_php83(host)
+    for s in data.get('situs') or []:
+        if s['path'] in siap:
+            s['php83'] = siap[s['path']]
     return {**data, 'perbaikan': _perbaikan_terakhir(host)}
+
+
+_kunci_php83 = threading.Lock()
+
+
+def _baca_php83(host):
+    try:
+        return json.loads((PHP83_DIR / f'{host}.json').read_text())
+    except (OSError, ValueError):
+        return {}
+
+
+def php83_status(r):
+    """'perlu' = ada kode yang pasti error di PHP 8.3; 'ragu' = ada yang tak bisa dipastikan; 'siap' = tak ada temuan."""
+    if any(t['pasti'] for t in r['temuan']):
+        return 'perlu'
+    return 'ragu' if r['temuan'] or not r['aktif_diketahui'] else 'siap'
+
+
+def php83_cek(payload):
+    """POST /api/servers/cms/php83 {server, path, oleh}: baca kode tema & plugin aktif satu situs dengan PHP 8.3 (situs tidak diubah)."""
+    host, path = str(payload.get('server') or ''), str(payload.get('path') or '')
+    oleh = re.sub(r'[^\w .-]', '', str(payload.get('oleh') or ''))[:40].strip()
+    if not oleh:
+        return {'error': 'invalid_oleh'}, 400
+    srv = next((s for s in _daftar_server() if s['host'] == host), None)
+    if not srv:
+        return {'error': 'server_tidak_dikenal'}, 400
+    s = next((x for x in (_baca_hasil(host) or {}).get('situs') or [] if x['path'] == path), None)
+    if not s:
+        return {'error': 'path_tidak_sah'}, 400
+    key = _ssh_key_file()
+    if not key:
+        return {'error': 'kunci_ssh_installer_tidak_ada'}, 500
+    if not _kunci_php83.acquire(timeout=60):  # satu per satu agar server tidak dibebani banyak klik
+        return {'error': 'cek_php_sedang_jalan'}, 409
+    try:
+        r = _agen(srv, key, {'aksi': 'php83', 'user': s['user'], 'domain': s.get('induk') or s['domain'], 'path': path, 'skrip': CEK_PHP83.read_text()})
+        if not r.get('ok'):
+            return {'error': r.get('error')}, 502
+        if (urai_versi(r['wp']) or (99,)) < (6, 4):
+            r['temuan'].append({'pasti': False, 'bagian': 'WordPress', 'berkas': '', 'baris': 0,
+                                'masalah': f"WordPress {r['wp']} belum mendukung PHP 8.3 (mulai 6.4), perbarui WordPress dulu"})
+            r['jumlah'] += 1
+        hasil = {'status': php83_status(r), 't': int(time.time()), 'oleh': oleh,
+                 **{k: r[k] for k in ('kini', 'berkas', 'jumlah', 'temuan', 'aktif_diketahui')}}
+        semua = {**_baca_php83(host), path: hasil}
+        PHP83_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = PHP83_DIR / f'{host}.tmp'
+        tmp.write_text(json.dumps(semua, separators=(',', ':')))
+        tmp.replace(PHP83_DIR / f'{host}.json')
+        return {'php83': hasil}, 200
+    finally:
+        _kunci_php83.release()
 
 
 _kunci_suspend = threading.Lock()

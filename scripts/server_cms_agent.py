@@ -8,6 +8,7 @@ HANYA BACA — tidak memasang/mengubah apa pun.
 
 Aksi:
 - suspend: status suspend akun DirectAdmin {akun: bool} (semua akun, atau `user` saja; cek cepat tanpa scan).
+- php83: kesiapan PHP 8.3 satu situs; kode tema & plugin aktif dibaca scripts/cek_php83.php (dikirim di `skrip`), tidak dijalankan.
 - inventaris: semua instalasi WordPress di /home/<akun>/domains/<domain>/public_html (sampai 2 folder ke
   dalam, mis. /redesign atau /wp) beserta versi inti, plugin, dan tema (dibaca dari header berkas).
   Juga hasil "CMS Threat" cPGuard dari /opt/cpguard/app/data/cms.db sebagai pembanding selama cPGuard jalan.
@@ -306,7 +307,36 @@ def suspend(p):
     return {'ok': True, 'akun': {u: disuspend(u) for u in ([p['user']] if p.get('user') else akun_da())}}
 
 
-AKSI = {'inventaris': inventaris, 'suspend': suspend}
+def php83(p):
+    php = '/usr/local/php83/bin/php'
+    akar = os.path.realpath(p['path'])
+    if not akar.startswith(os.path.join(HOME, p['user'], 'domains') + '/') or not os.path.isdir(os.path.join(akar, 'wp-content')):
+        return {'ok': False, 'error': 'path_tidak_sah'}
+    if not os.access(php, os.X_OK):
+        return {'ok': False, 'error': 'php83_tidak_ada'}
+    s = {'path': akar}
+    status_aktif([s])
+    aktif = s.get('aktif')
+    wpc = os.path.join(akar, 'wp-content')
+    kini = php_domain(p['user'], p['domain'])
+    isi = {'akar': akar, 'kini': kini or '7.4',
+           # Status aktif tak terbaca → semua yang terpasang diperiksa
+           'plugin': aktif['plugin'] if aktif else [x['slug'] for x in daftar_plugin(wpc)],
+           'tema': aktif['tema'] if aktif else [x['slug'] for x in daftar_tema(wpc)]}
+    try:
+        r = subprocess.run(['runuser', '-u', p['user'], '--', php, '--', json.dumps(isi)], input=p['skrip'], stdout=subprocess.PIPE,
+                           stderr=subprocess.PIPE, universal_newlines=True, timeout=90, cwd='/')
+        out = json.loads(r.stdout.strip().splitlines()[-1])
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'error': 'timeout'}
+    except (ValueError, IndexError):
+        return {'ok': False, 'error': 'cek_php_gagal'}
+    m = RE_VERSI_WP.search(baca_awal(os.path.join(akar, 'wp-includes', 'version.php'), 4096))
+    out.update(kini=kini, aktif_diketahui=bool(aktif), wp=m.group(1) if m else '')
+    return out
+
+
+AKSI = {'inventaris': inventaris, 'suspend': suspend, 'php83': php83}
 
 
 def jalankan(kode):
