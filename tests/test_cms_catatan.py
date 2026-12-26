@@ -55,3 +55,10 @@ assert c.domain_habis(['mati.com', 'putus.com']) == {'mati.com'}  # gangguan DNS
 jawab.update({'mati.com': False})
 assert c.domain_habis(['mati.com']) == set() and json.loads(c.DOMAIN_EXP.read_text()) == []
 print('ok')
+
+# PHP usang: terpisah dari rentan, domain exp & suspend tidak dihitung, tanpa data = kunci tidak ada
+P = {'versi': '7.0', 'temuan': []}
+r = c._ringkas({'situs': [{**P, 'php': '7.4'}, {**P, 'php': '7.4', 'domain_exp': True}, {**P, 'php': '7.4', 'suspend': True}, {**P, 'php': '8.4'}, P]})
+assert r['php_usang'] == 1 and r['php_segera'] == 0 and r['rentan'] == 0
+assert 'php_usang' not in c._ringkas({'situs': [P]})
+print('php ok')

@@ -133,3 +133,43 @@ assert h.periksa('cd /opt/velocity-wp-install-automation && sed -n 1,9p services
 assert h.periksa('python3 -B tests/test_cms_tangani.py', '/opt/velocity-wp-install-automation') is None
 assert h.periksa(f'cat {sk}') is None and h.periksa(f'cd /tmp && timeout 60 python3 -u {sk}')
 print('hook ok')
+
+# PHP usang: batas tanggal, bisa diambil tanpa kerentanan, dan baru selesai sesudah PHP naik
+hari = lambda x: time.mktime(time.strptime(x, '%Y-%m-%d'))  # noqa: E731
+assert [c.php_status(v, hari('2026-12-26')) for v in ('7.4', '8.1', '8.2', '8.3', '9.0', '', None)] == ['usang', 'usang', 'segera', '', '', '', '']
+assert c.php_status('8.2', hari('2026-12-31') + 3600) == 'segera' and c.php_status('8.2', hari('2027-01-01')) == 'usang'
+
+
+def php(versi, **ids):
+    s = pasang(**ids)
+    [x.update(php=versi) for x in s]
+    (c.CMS_DIR / 'hasil' / f'{H}.json').write_text(json.dumps({'host': H, 'situs': s}))
+    return s
+
+
+php('7.4', p=[], r=['v1'])
+assert c.id_rentan(c.situs(H)[0]) == [] and c.id_tangani(c.situs(H)[0]) == [c.ID_PHP] and c.id_tangani(c.situs(H)[1]) == ['v1']
+assert c.aksi({'server': H, 'path': 'p', 'aksi': 'ambil', 'oleh': 'Afif'})[1] == 200 and c.ambil(H, ['r'], 'Niken') is None
+mundur('p', 100), mundur('r', 100)
+c.sesudah_scan(H, php('7.4', p=[], r=[]), time.time())
+assert st('p') == 'dikerjakan' and st('r') == 'selesai'  # r diambil karena plugin: PHP lama tidak menahannya
+assert c.tutup(H, 'p', 'selesai', 'Afif') is None
+mundur('p', 100)
+c.sesudah_scan(H, php('7.4', p=[], r=[]), time.time())
+assert st('p') == 'belum' and c.lihat(H)['p']['alasan'] == 'PHP masih usang' and st('r') == 'selesai'
+assert c.ambil(H, ['p'], 'Afif') is None
+mundur('p', 100)
+c.sesudah_scan(H, php('8.3', p=[], r=[]), time.time())
+assert st('p') == 'selesai' and c.aksi({'server': H, 'path': 'p', 'aksi': 'ambil', 'oleh': 'Afif'}) == ({'error': 'tidak_rentan'}, 400)
+
+# Agen: php1_select → phpN_release
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'scripts'))
+import server_cms_agent as g  # noqa: E402
+g.DA_USERS, g.DA_OPSI = str(c.CMS_DIR / 'da'), str(c.CMS_DIR / 'options.conf')
+Path(g.DA_OPSI).write_text('php1_release=8.3\nphp4_release=7.4\nphp5_release=no\n')
+(c.CMS_DIR / 'da/u/domains').mkdir(parents=True)
+for nama, isi in (('a', 'php1_select=4\n'), ('b', 'php1_select=1\n'), ('c', 'domain=c\n'), ('d', 'php1_select=5\n')):
+    (c.CMS_DIR / f'da/u/domains/{nama}.conf').write_text(isi)
+assert [g.php_domain('u', x) for x in 'abcde'] == ['7.4', '8.3', '8.3', '', '']
+print('php ok')
+

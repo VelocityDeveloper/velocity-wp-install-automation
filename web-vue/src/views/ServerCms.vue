@@ -50,7 +50,7 @@ const PESAN = {
   sedang_ditangani: 'Situs ini baru saja diambil orang lain. Lihat kolom Penanganan, lalu ulangi bila memang perlu diambil alih.',
   bukan_pemegang: 'Situs ini sudah tidak Anda pegang (lewat 24 jam, diambil alih, atau dibuka lagi oleh scan). Ambil dulu.',
   alasan_wajib: 'Isi alasannya dulu.',
-  tidak_rentan: 'Situs ini tidak punya kerentanan menurut scan terakhir.',
+  tidak_rentan: 'Situs ini tidak punya kerentanan atau PHP usang menurut scan terakhir.',
   akun_disuspend: 'Akun hosting sedang disuspend (database terkunci) — tidak dikerjakan.',
 }
 const pesanGalat = (e) => PESAN[e] || e || 'gagal'
@@ -70,6 +70,10 @@ const JENIS = { core: 'Inti WP', plugin: 'Plugin', theme: 'Tema' }
 // Catatan per situs/komponen, diisi backend saat scan (hanya situs yang punya temuan)
 const KET_EXP = 'Domain tidak ada lagi di registry (masa aktif habis, dilepas, atau ditahan registrar). Situs tidak bisa dibuka publik — pastikan domain diperpanjang dulu sebelum memperbaiki.'
 const KET_LUAR = 'Bukan dari wordpress.org (premium/kustom). Perlu lisensi aktif di situs atau paket resmi untuk memperbarui.'
+const KET_PHP = {
+  usang: 'PHP ini tidak lagi mendapat tambalan keamanan. Naikkan ke PHP 8.3, tetapi uji tema & plugin dulu: tema lama bisa error fatal.',
+  segera: 'Dukungan keamanan PHP ini habis kurang dari 90 hari lagi. Rencanakan naik ke PHP 8.3.',
+}
 
 function tingkatServer(s) {
   const r = s.ringkas
@@ -323,6 +327,7 @@ function keamanan(s) {
   if (buruk) why.push(`Terburuk: ${buruk.t.slug} — ${(buruk.v.judul || '?').slice(0, 120)} (${tk(buruk.v.tingkat).label}${buruk.v.skor ? ` ${buruk.v.skor}` : ''} → ${NAMA_LEVEL[buruk.n]}${buruk.alasan.length ? `: ${buruk.alasan.join(', ')}` : ''})`)
   if (tutupAktif.length && lv < 2) { lv = 2; why.push(`Plugin aktif ditutup di wordpress.org: ${tutupAktif.map((t) => t.slug).join(', ')}`) }
   if (!lv && intiUsang(s)) { lv = 1; why.push(`WordPress ${s.versi} usang (terbaru ${terbaru.value})`) }
+  if (s.php_status === 'usang') { lv = Math.max(lv, 2); why.push(`PHP ${s.php} tidak lagi mendapat tambalan keamanan`) }
   if (!why.length) why.push('Tidak ada kerentanan tercatat, WordPress terbaru')
   if (!a) why.push('Status aktif plugin/tema belum diketahui (scan ulang) — semua dianggap aktif')
   return { ...KEAMANAN[lv], lv, alasan: why.join('\n') }
@@ -349,13 +354,23 @@ const KONDISI = {
 }
 // Semua hitungan saringan mengikuti kondisi terpilih, sama dengan angka 'Situs rentan' backend (domain aktif)
 const situsKondisi = computed(() => situs.value.filter(KONDISI[saringKondisi.value].cocok))
+// Kartu PHP: domain aktif saja (sama dengan saringan bawaan); null = scan belum membaca versi PHP
+const phpRingkas = computed(() => {
+  if (!situs.value.some((s) => s.php)) return null
+  const n = (st) => situs.value.filter((s) => s.php_status === st && KONDISI.siap.cocok(s)).length
+  return { usang: n('usang'), segera: n('segera') }
+})
 const saringTangani = ref('semua')
-const hitungTangani = (k) => situsKondisi.value.filter((s) => s.ids.length && s.tangani.status === k).length
+// PHP usang bisa diambil juga, tetapi tidak ikut angka penanganan saat yang dilihat hanya situs rentan
+const perluTangani = (s) => s.ids.length || (s.php_status === 'usang' && filter.value !== 'rentan')
+const hitungTangani = (k) => situsKondisi.value.filter((s) => perluTangani(s) && s.tangani.status === k).length
 const FILTER = computed(() => [
   { k: 'rentan', label: 'Rentan', n: situsKondisi.value.filter((s) => s.ids.length).length },
   { k: 'kritis', label: 'Kritis', n: situsKondisi.value.filter((s) => s.hitung.kritis).length },
   { k: 'tinggi', label: 'Tinggi', n: situsKondisi.value.filter((s) => s.hitung.tinggi).length },
   { k: 'usang', label: 'Inti WP usang', n: situsKondisi.value.filter(intiUsang).length },
+  { k: 'php', label: 'PHP usang', n: situsKondisi.value.filter((s) => s.php_status === 'usang').length },
+  { k: 'php-segera', label: 'PHP segera habis', n: situsKondisi.value.filter((s) => s.php_status === 'segera').length },
   { k: 'ditutup', label: 'Plugin ditutup', n: situsKondisi.value.filter((s) => s.ditutup.length).length },
   { k: 'hilang', label: 'Berkas inti hilang', n: situsKondisi.value.filter((s) => s.inti_hilang?.length).length },
   { k: 'semua', label: 'Semua situs', n: situsKondisi.value.length },
@@ -365,8 +380,8 @@ const situsTersaring = computed(() => {
   const f = filter.value
   return situsKondisi.value
     .filter((s) => (f === 'semua' || (f === 'rentan' && s.ids.length) || (f === 'kritis' && s.hitung.kritis) || (f === 'tinggi' && s.hitung.tinggi)
-      || (f === 'usang' && intiUsang(s)) || (f === 'ditutup' && s.ditutup.length) || (f === 'hilang' && s.inti_hilang?.length) || f === `aman-${s.aman.lv}`))
-    .filter((s) => saringTangani.value === 'semua' || (s.ids.length && s.tangani.status === saringTangani.value))
+      || (f === 'usang' && intiUsang(s)) || (f === 'php' && s.php_status === 'usang') || (f === 'php-segera' && s.php_status === 'segera') || (f === 'ditutup' && s.ditutup.length) || (f === 'hilang' && s.inti_hilang?.length) || f === `aman-${s.aman.lv}`))
+    .filter((s) => saringTangani.value === 'semua' || (perluTangani(s) && s.tangani.status === saringTangani.value))
     .filter((s) => !q || alamat(s).toLowerCase().includes(q) || s.user.includes(q)
       || s.temuan.some((t) => t.slug.includes(q) || (t.nama || '').toLowerCase().includes(q)))
     .sort((a, b) => b.aman.lv - a.aman.lv || (TINGKAT[a.terburuk]?.urut ?? 9) - (TINGKAT[b.terburuk]?.urut ?? 9) || b.skor - a.skor || b.ids.length - a.ids.length || alamat(a).localeCompare(alamat(b)))
@@ -637,7 +652,7 @@ const cacheHasil = new Map()
         </div>
         <div class="kartu tile">
           <span class="tile-ikon ungu"><Ikon nama="perisai" :ukuran="20" /></span>
-          <div><span class="redup">Rentan menurut cPGuard</span><b>{{ angka(terpilih.ringkas.cpg_rentan) }}</b><small class="redup">pembanding</small></div>
+          <div><span class="redup">PHP rentan/usang</span><b>{{ phpRingkas ? angka(phpRingkas.usang) : '-' }}</b><small class="redup">{{ phpRingkas ? `${angka(phpRingkas.segera)} segera habis dukungan` : detail ? 'belum dicek, tunggu scan' : 'memuat…' }}</small></div>
         </div>
       </div>
 
@@ -715,6 +730,7 @@ const cacheHasil = new Map()
                       <td class="nowrap">
                         {{ s.versi }}
                         <span v-if="intiUsang(s)" class="lencana kuning" :title="`Versi terbaru ${terbaru}`">USANG</span>
+                        <small v-if="s.php" class="blok"><span v-if="s.php_status" class="lencana" :class="s.php_status === 'usang' ? 'merah' : 'kuning'" :title="KET_PHP[s.php_status]">PHP {{ s.php }} {{ s.php_status === 'usang' ? 'USANG' : 'SEGERA HABIS' }}</span><span v-else class="redup">PHP {{ s.php }}</span></small>
                       </td>
                       <td class="sel-lencana">
                         <template v-if="s.ids.length">
@@ -728,12 +744,12 @@ const cacheHasil = new Map()
                         <span v-if="s.temuan.filter((x) => x.id.length || x.ditutup).length > 4" class="redup">+{{ s.temuan.filter((x) => x.id.length || x.ditutup).length - 4 }}</span>
                       </td>
                       <td class="sel-tangani">
-                        <template v-if="s.ids.length || s.tangani.status !== 'belum'">
+                        <template v-if="s.ids.length || s.php_status === 'usang' || s.tangani.status !== 'belum'">
                           <span class="lencana" :class="TANGANI[s.tangani.status].kelas">{{ TANGANI[s.tangani.status].label }}</span>
                           <small v-if="s.tangani.status !== 'belum'" class="redup blok">{{ s.tangani.oleh }} · {{ tanggalWaktu(s.tangani.t) }}<template v-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
                           <small v-else-if="s.tangani.oleh" class="redup blok">terakhir {{ s.tangani.oleh }}<template v-if="s.tangani.lewat_batas"> · lewat 24 jam</template><template v-else-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
                           <button v-if="milikSaya(s.tangani)" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`Ubah status ${alamat(s)}`" @click="bukaUbah(s)">Ubah status</button>
-                          <button v-else-if="s.ids.length" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`${milikLain(s.tangani) ? 'Ambil alih' : 'Ambil'} ${alamat(s)}`" @click="ambilSitus(s)">{{ milikLain(s.tangani) ? 'Ambil alih' : 'Ambil' }}</button>
+                          <button v-else-if="s.ids.length || s.php_status === 'usang'" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`${milikLain(s.tangani) ? 'Ambil alih' : 'Ambil'} ${alamat(s)}`" @click="ambilSitus(s)">{{ milikLain(s.tangani) ? 'Ambil alih' : 'Ambil' }}</button>
                         </template>
                       </td>
                       <td class="kanan">
@@ -917,7 +933,7 @@ const cacheHasil = new Map()
           </select></label>
         <label>Alasan{{ perluAlasan ? '' : ' (opsional)' }}
           <input v-model="ubah.alasan" type="text" maxlength="200" :required="perluAlasan" placeholder="mis. domain belum diperpanjang"></label>
-        <p v-if="ubah.aksi === 'selesai'" class="redup kecil-teks">Bila scan berikutnya masih menemukan kerentanan, situs ini kembali ke Belum ditangani.</p>
+        <p v-if="ubah.aksi === 'selesai'" class="redup kecil-teks">Bila scan berikutnya masih menemukan kerentanan (atau PHP usang, bila itu alasan diambil), situs ini kembali ke Belum ditangani.</p>
         <p v-if="ubah.galat" class="pesan-status bahaya" role="alert">{{ ubah.galat }}</p>
         <div class="aksi-dialog">
           <button type="button" class="tombol garis" @click="ubah.buka = false">Batal</button>

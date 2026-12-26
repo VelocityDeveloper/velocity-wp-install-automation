@@ -386,6 +386,13 @@ def _ringkas(data):
             out['inti_usang'] += 1
         if s.get('inti_hilang') and not s.get('suspend'):
             out['inti_hilang'] += 1
+        # PHP dihitung terpisah dari 'rentan'; kunci baru ada bila scan sudah membaca versi PHP (tanpa kunci = belum dicek)
+        if s.get('php'):
+            out.setdefault('php_usang', 0)
+            out.setdefault('php_segera', 0)
+            st = cms_tangani.php_status(s['php'])
+            if st and not s.get('domain_exp') and not s.get('suspend'):
+                out['php_' + st] += 1
     for c in (data.get('cpguard') or {}).get('situs') or []:
         if str(c.get('rating') or 'safe').lower() != 'safe':
             out['cpg_rentan'] += 1
@@ -845,7 +852,10 @@ def _perbaikan_terakhir(host):
 def detail(host):
     if not any(s['host'] == host for s in _daftar_server()):
         return {'error': 'server_tidak_dikenal'}
-    return {**(_baca_hasil(host) or {'host': host, 'belum': True}), 'perbaikan': _perbaikan_terakhir(host)}
+    data = _baca_hasil(host) or {'host': host, 'belum': True}
+    for s in data.get('situs') or []:
+        s['php_status'] = cms_tangani.php_status(s.get('php'))
+    return {**data, 'perbaikan': _perbaikan_terakhir(host)}
 
 
 _kunci_suspend = threading.Lock()

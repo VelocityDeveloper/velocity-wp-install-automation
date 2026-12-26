@@ -17,6 +17,10 @@ BATAS_KERJA = 24 * 3600
 MAKS_RIWAYAT = 20
 TUTUP = ('selesai', 'menunggu', 'tidak_bisa')
 WAJIB_ALASAN = ('menunggu', 'tidak_bisa')
+# Akhir dukungan keamanan PHP (php.net/supported-versions); versi di bawah 8.2 sudah habis semua
+PHP_HABIS = {'8.2': '2026-12-31', '8.3': '2027-12-31', '8.4': '2028-12-31', '8.5': '2029-12-31'}
+PHP_SEGERA = 90 * 86400
+ID_PHP = 'php-usang'  # penanda di 'ids': situs diambil karena PHP-nya, bukan karena kerentanan CMS
 
 
 def _baca():
@@ -55,6 +59,23 @@ def id_rentan(s):
     return sorted({i for t in s.get('temuan') or [] for i in t['id']})
 
 
+def php_status(versi, kini=None):
+    """'usang' = PHP tanpa tambalan keamanan lagi, 'segera' = habis dalam 90 hari, '' = didukung/tak diketahui."""
+    if not versi:
+        return ''
+    if tuple(int(x) for x in versi.split('.')) < (8, 2):
+        return 'usang'
+    if versi not in PHP_HABIS:
+        return ''
+    sisa = time.mktime(time.strptime(PHP_HABIS[versi], '%Y-%m-%d')) + 86400 - (kini or time.time())
+    return 'usang' if sisa <= 0 else 'segera' if sisa <= PHP_SEGERA else ''
+
+
+def id_tangani(s):
+    """Alasan situs boleh diambil: kerentanan CMS-nya, atau ID_PHP bila hanya PHP-nya yang usang."""
+    return id_rentan(s) or ([ID_PHP] if php_status(s.get('php')) == 'usang' else [])
+
+
 def id_buntu(s, kamus):
     """Kerentanan yang belum bisa ditutup dengan update: belum ada rilis perbaikan atau plugin/temanya ditutup."""
     return sorted({i for t in s.get('temuan') or [] for i in t['id'] if t.get('ditutup') or (kamus.get(i) or {}).get('belum_diperbaiki')})
@@ -79,7 +100,7 @@ def _catat(peta, path, st, oleh, lewat, alasan='', ids=None, buntu=()):
 def ambil(host, paths, oleh, lewat='dashboard', paksa=False):
     """Tandai semua path 'dikerjakan' oleh `oleh`. Ada yang dipegang orang lain → tak satu pun berubah dan daftar
     bentrok dikembalikan (kecuali paksa). None = berhasil."""
-    ids = {s['path']: id_rentan(s) for s in situs(host)}
+    ids = {s['path']: id_tangani(s) for s in situs(host)}
 
     def kerja(data):
         peta = data.setdefault(host, {})
@@ -103,7 +124,7 @@ def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
         return 'alasan_wajib'
     hasil = _hasil(host)
     s = next((x for x in hasil.get('situs') or [] if x['path'] == path), {})
-    ids, buntu = id_rentan(s), id_buntu(s, hasil.get('kerentanan') or {})
+    ids, buntu = id_tangani(s), id_buntu(s, hasil.get('kerentanan') or {})
 
     def kerja(data):
         peta = data.setdefault(host, {})
@@ -120,6 +141,7 @@ def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
     gagal dicek) → situs tanpa temuan belum tentu bersih, jadi tidak diselesaikan otomatis. tidak_bisa terbuka lagi begitu kerentanan yang dulu buntu punya rilis perbaikan."""
     ids = {s['path']: id_rentan(s) for s in daftar}
     buntu = {s['path']: id_buntu(s, kamus or {}) for s in daftar}
+    php_lama = {s['path'] for s in daftar if id_tangani(s) == [ID_PHP]}
 
     def kerja(data):
         peta, ada = data.get(host) or {}, False
@@ -128,12 +150,14 @@ def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
             if path not in ids or st == 'belum' or e['t'] >= mulai:
                 continue
             kini = ids[path]
+            if path in php_lama and ID_PHP in (e.get('ids') or []):
+                kini = [ID_PHP]  # diambil karena PHP: baru selesai sesudah PHP-nya naik
             if not kini:
                 if st == 'selesai' or not lengkap:
                     continue
                 _catat(peta, path, 'selesai', e['oleh'], 'scan', 'bersih menurut scan', [])
             elif st == 'selesai':
-                _catat(peta, path, 'belum', e['oleh'], 'scan', 'scan masih menemukan kerentanan', kini)
+                _catat(peta, path, 'belum', e['oleh'], 'scan', 'PHP masih usang' if kini == [ID_PHP] else 'scan masih menemukan kerentanan', kini)
             elif st in WAJIB_ALASAN and set(kini) - set(e.get('ids') or []):
                 _catat(peta, path, 'belum', e['oleh'], 'scan', 'kerentanan baru', kini)
             elif st == 'tidak_bisa' and kamus is not None and set(e.get('buntu') or []) & set(kini) - set(buntu[path]):
@@ -163,7 +187,7 @@ def aksi(payload):
     if not s:
         return {'error': 'path_tidak_sah'}, 400
     if payload.get('aksi') == 'ambil':
-        if not id_rentan(s):
+        if not id_tangani(s):
             return {'error': 'tidak_rentan'}, 400
         bentrok = ambil(host, [path], oleh, paksa=payload.get('paksa') is True)
         if bentrok:

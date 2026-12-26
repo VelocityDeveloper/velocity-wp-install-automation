@@ -16,9 +16,9 @@ const pan = pakaiPolling('/api/servers/pantau', 10000)
 const cms = pakaiPolling('/api/servers/cms', 300000)
 const cmsSrv = computed(() => (cms.data.value?.servers || []).filter((s) => s.ringkas))
 const cmsTotal = computed(() => cmsSrv.value.reduce((t, s) => {
-  for (const k of ['situs', 'rentan', 'kritis', 'tinggi', 'sedang', 'inti_usang']) t[k] += s.ringkas[k] || 0
+  for (const k of ['situs', 'rentan', 'kritis', 'tinggi', 'sedang', 'inti_usang', 'php_usang', 'php_segera']) t[k] += s.ringkas[k] || 0
   return t
-}, { situs: 0, rentan: 0, kritis: 0, tinggi: 0, sedang: 0, inti_usang: 0 }))
+}, { situs: 0, rentan: 0, kritis: 0, tinggi: 0, sedang: 0, inti_usang: 0, php_usang: 0, php_segera: 0 }))
 const d = computed(() => pan.data.value || {})
 const servers = computed(() => d.value.server || [])
 const KAT = [
@@ -382,7 +382,7 @@ const selisih = (t) => (t.sebelum == null || t.sesudah == null ? null : t.sesuda
           <RouterLink to="/server/cms" class="kecil-teks">Rincian &amp; perbaiki →</RouterLink></div>
         <div class="tabel-wadah">
           <table class="tabel">
-            <thead><tr><th scope="col">Server</th><th scope="col">Situs WP</th><th scope="col">Situs rentan</th><th scope="col">Kritis</th><th scope="col">Tinggi</th><th scope="col">Sedang</th><th scope="col">Inti WP usang</th><th scope="col">Scan terakhir</th></tr></thead>
+            <thead><tr><th scope="col">Server</th><th scope="col">Situs WP</th><th scope="col">Situs rentan</th><th scope="col">Kritis</th><th scope="col">Tinggi</th><th scope="col">Sedang</th><th scope="col">Inti WP usang</th><th scope="col">PHP usang</th><th scope="col">Scan terakhir</th></tr></thead>
             <tbody>
               <tr v-for="s in cmsSrv" :key="s.host">
                 <td><RouterLink :to="{ path: '/server/cms', query: { s: s.name } }"><b>{{ s.name }}</b></RouterLink></td>
@@ -392,10 +392,12 @@ const selisih = (t) => (t.sebelum == null || t.sesudah == null ? null : t.sesuda
                 <td><span v-if="s.ringkas.tinggi" class="lencana kuning">{{ angka(s.ringkas.tinggi) }}</span><span v-else class="redup">0</span></td>
                 <td>{{ angka(s.ringkas.sedang) }}</td>
                 <td>{{ angka(s.ringkas.inti_usang) }}<span class="kecil">terbaru {{ s.wp_terbaru || '-' }}</span></td>
+                <td v-if="s.ringkas.php_usang === undefined" class="redup">-<span class="kecil">belum dicek</span></td>
+                <td v-else><span v-if="s.ringkas.php_usang" class="lencana merah">{{ angka(s.ringkas.php_usang) }}</span><span v-else class="redup">0</span><span class="kecil">{{ angka(s.ringkas.php_segera) }} segera habis</span></td>
                 <td>{{ waktuLalu(s.diambil) }}<span class="kecil">{{ s.oleh || '' }}</span></td>
               </tr>
             </tbody>
-            <tfoot v-if="cmsSrv.length > 1"><tr><th scope="row">Total</th><td>{{ angka(cmsTotal.situs) }}</td><td><b>{{ angka(cmsTotal.rentan) }}</b></td><td>{{ angka(cmsTotal.kritis) }}</td><td>{{ angka(cmsTotal.tinggi) }}</td><td>{{ angka(cmsTotal.sedang) }}</td><td>{{ angka(cmsTotal.inti_usang) }}</td><td></td></tr></tfoot>
+            <tfoot v-if="cmsSrv.length > 1"><tr><th scope="row">Total</th><td>{{ angka(cmsTotal.situs) }}</td><td><b>{{ angka(cmsTotal.rentan) }}</b></td><td>{{ angka(cmsTotal.kritis) }}</td><td>{{ angka(cmsTotal.tinggi) }}</td><td>{{ angka(cmsTotal.sedang) }}</td><td>{{ angka(cmsTotal.inti_usang) }}</td><td>{{ cmsSrv.some((s) => s.ringkas.php_usang !== undefined) ? angka(cmsTotal.php_usang) : '-' }}</td><td></td></tr></tfoot>
           </table>
         </div>
       </section>

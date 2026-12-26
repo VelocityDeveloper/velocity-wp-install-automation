@@ -24,6 +24,7 @@ import time
 
 HOME = '/home'
 DA_USERS = '/usr/local/directadmin/data/users'
+DA_OPSI = '/usr/local/directadmin/custombuild/options.conf'
 CPG_CMS = '/opt/cpguard/app/data/cms.db'
 KEDALAMAN = 2
 MAKS_SITUS = 3000
@@ -68,6 +69,17 @@ def akun_da():
 def disuspend(user):
     # Akun DA tersuspend: situs 403 & DB terkunci → ditandai di dashboard
     return 'suspended=yes' in baca_awal(os.path.join(DA_USERS, user, 'user.conf'), 65536).split('\n')
+
+
+def php_domain(user, domain):
+    """Versi PHP 'X.Y' domain menurut DirectAdmin (php1_select → phpN_release); '' = tak diketahui."""
+    # shortcut: PHP khusus subdomain (*.subdomains.docroot.override) tidak dibaca, tambahkan bila subdomain perlu label
+    conf = baca_awal(os.path.join(DA_USERS, user, 'domains', domain + '.conf'), 65536)
+    if not conf:
+        return ''
+    m = re.search(r'^php1_select=(\d)$', conf, re.M)
+    rilis = re.search(r'^php%s_release=(\d+\.\d+)$' % (m.group(1) if m else '1'), baca_awal(DA_OPSI, 65536), re.M)
+    return rilis.group(1) if rilis else ''
 
 
 def daftar_plugin(wpc):
@@ -269,6 +281,7 @@ def inventaris(p):
             if not os.path.isdir(ph) or os.path.islink(ph):
                 continue
             subd = subdomain_da(user, d)
+            php = php_domain(user, d)
             for akar in cari_wp(ph, KEDALAMAN):
                 if len(situs) >= MAKS_SITUS:
                     terpotong = True
@@ -281,6 +294,7 @@ def inventaris(p):
                 if item and nama != d:
                     item['induk'] = d
                 if item:
+                    item['php'] = php
                     situs.append(item)
     status_aktif(situs)
     return {'ok': True, 'situs': situs, 'terpotong': terpotong, 'cpguard': None if p.get('user') else cpguard(),

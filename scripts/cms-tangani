@@ -67,11 +67,11 @@ for dom in dict.fromkeys(x.lower().strip('/') for x in a.domain):
     kena = [(h, d, s) for h, d in server.items() for s in d['situs']
             if dom in (s['domain'].lower(), (s['domain'] + (s.get('sub') or '')).lower())]
     if a.aksi == 'ambil':
-        kena = [x for x in kena if c.id_rentan(x[2])]
+        kena = [x for x in kena if c.id_tangani(x[2])]
     elif a.aksi != 'cek':  # hanya instalasi yang sedang dipegang
         kena = [x for x in kena if c.status((c._baca().get(x[0]) or {}).get(x[2]['path'])) != 'belum'] or kena[:1]
     if not kena:
-        print(f"DITOLAK {dom}: tidak ada di hasil scan{' atau tidak rentan' if a.aksi == 'ambil' else ''}")
+        print(f"DITOLAK {dom}: tidak ada di hasil scan{' atau tidak rentan & PHP-nya tidak usang' if a.aksi == 'ambil' else ''}")
         gagal = True
     for host, d, s in kena:
         tolak = None
