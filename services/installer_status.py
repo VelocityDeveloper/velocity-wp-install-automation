@@ -4858,15 +4858,6 @@ class Handler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _preview_setuju(self, parsed, payload):
-        """Tombol "Setuju" klien di halaman preview velocity.ai.id (publik, tanpa login): hanya kode preview
-        acak yang dikirim PM ke klien yang bisa dipakai (laravel_proyek.setuju_klien)."""
-        kode = (parse_qs(parsed.query).get('kode') or [''])[0]
-        try:
-            self._send_json(laravel_proyek.setuju_klien(kode, payload, rate_ip(self)))
-        except ValueError as e:
-            self._send_json({'error': str(e)}, laravel_proyek.KODE_GALAT.get(str(e), 400))
-
     def do_GET(self):
         ip = client_ip(self) or 'unknown'
         parsed = urlparse(self.path)
@@ -4883,9 +4874,6 @@ class Handler(BaseHTTPRequestHandler):
 
         if path == '/health':
             self._send_json({'status': 'ok'})
-            return
-        if path == '/api/preview-setuju':
-            self._preview_setuju(parsed, None)
             return
         if path == '/api/servers':
             if not _check_auth(self):
@@ -5274,17 +5262,6 @@ class Handler(BaseHTTPRequestHandler):
             self._send_json({'error': 'rate_limited'}, 429)
             return
         path = urlparse(self.path).path
-        if path == '/api/preview-setuju':
-            try:
-                length = int(self.headers.get('Content-Length') or 0)
-                payload = json.loads(self.rfile.read(min(max(length, 0), 4096)) or b'{}')
-            except (ValueError, OSError):
-                payload = None
-            if not isinstance(payload, dict):
-                self._send_json({'error': 'invalid_json'}, 400)
-                return
-            self._preview_setuju(urlparse(self.path), payload)
-            return
         # Check allowed paths (including dynamic ones)
         allowed_static = ('/api/installer/run', '/api/installer/generate', '/api/installer/claim',
                           '/api/installer/release', '/api/packages/sync',

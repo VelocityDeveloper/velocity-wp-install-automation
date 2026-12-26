@@ -659,7 +659,7 @@ def unduh_demo(url, tujuan, ambil=ambil_url):
 
 
 def salin_demo(url, tujuan):
-    """Demo di form -> folder `tujuan`, tanpa tombol Setujui milik preview asal."""
+    """Demo di form -> folder `tujuan`, tanpa tombol Setujui (dihapus 26 Des 2026) yang mungkin terbawa di salinan lama."""
     shutil.rmtree(tujuan, ignore_errors=True)
     kode = L.DEMO_RE.match(url).group(1)
     k = L.konfig_preview()

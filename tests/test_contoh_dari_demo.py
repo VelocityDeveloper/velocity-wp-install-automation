@@ -68,7 +68,7 @@ with tempfile.TemporaryDirectory() as t:
     # Agen gagal: demo tetap jadi contoh. Preview velocity.ai.id: disalin utuh, tombol Setujui lama dibuang, alamat klien dipakai lagi
     kode = t / 'preview' / 'toko-1a2b3c'
     kode.mkdir(parents=True)
-    (kode / 'index.html').write_text('<html><body>demo' + L.SETUJU_HTML.replace('__KODE__', 'x') + '</body></html>')
+    (kode / 'index.html').write_text('<html><body>demo' + '<div id="vd-setuju"><button>Setujui</button></div>\n<script>1</script>\n' + '</body></html>')
     (kode / 'tak-ditautkan.pdf').write_bytes(b'P')
     f('https://velocity.ai.id/preview/toko-1a2b3c/')
     B.agen_contoh = lambda *a: None

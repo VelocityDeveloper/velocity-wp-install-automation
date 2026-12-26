@@ -1861,49 +1861,38 @@ def gambar_dok_referensi(slug, maks=12):
     return hasil
 
 
-# ACC desain: PM (1 klik, keterangan opsional) wajib sebelum Install; klien (tombol "Setuju" di halaman preview
-# velocity.ai.id) hanya catatan, tidak mengunci (perintah user 25 Des 2026). ACC terikat ke versi contoh (contoh.json `waktu`): contoh dibuat ulang/direvisi -> ACC gugur.
+# ACC desain: PM saja (1 klik, keterangan opsional), wajib sebelum Install; tidak ada ACC klien (perintah user 26 Des 2026).
+# ACC terikat ke versi contoh (contoh.json `waktu`): contoh dibuat ulang/direvisi -> ACC gugur.
 def info_acc(slug, p=None):
     p = p if p is not None else baca_json(folder(slug) / 'proyek.json', {})
     waktu = (baca_json(folder(slug) / 'contoh.json', {}) or {}).get('waktu')
-    acc = p.get('acc_desain') or {}
-    hasil = {}
-    for peran in ('pm', 'klien'):
-        if acc.get(peran):
-            hasil[peran] = {**acc[peran], 'gugur': acc[peran].get('contoh_waktu') != waktu}
-    hasil['sah'] = bool(waktu and hasil.get('pm') and not hasil['pm']['gugur'])
-    return hasil
-
-
-def _simpan_acc(slug, peran, data):
-    contoh = baca_json(folder(slug) / 'contoh.json', {})
-
-    def ubah(p):
-        acc = p.setdefault('acc_desain', {})
-        if data is None:
-            acc.pop(peran, None)
-        else:
-            acc[peran] = {**data, 'waktu': sekarang(), 'contoh_waktu': contoh.get('waktu'),
-                          'brief_versi': contoh.get('brief_versi')}
-    ubah_proyek(slug, ubah)
+    pm = (p.get('acc_desain') or {}).get('pm')
+    if not pm:
+        return {'sah': False}
+    gugur = pm.get('contoh_waktu') != waktu
+    return {'pm': {**pm, 'gugur': gugur}, 'sah': bool(waktu and not gugur)}
 
 
 def acc_desain(slug, payload):
-    """Dari dash: PM menyetujui/membatalkan ACC-nya; ACC klien hanya bisa dibatalkan (setuju lewat halaman preview)."""
+    """Dari dash: PM menyetujui atau membatalkan ACC-nya."""
     oleh = _teks(payload, 'oleh', True)
-    peran = payload.get('peran')
     setuju = bool(payload.get('setuju'))
-    if peran not in ('pm', 'klien') or (peran == 'klien' and setuju):
-        raise ValueError('peran_tidak_sah')
     if not info_contoh(slug):
         raise ValueError('contoh_belum_ada')
     if install_state(slug).get('status') in ('jalan', 'ok'):
         raise ValueError('sudah_diinstall')
     catatan = str(payload.get('catatan') or '').strip()[:1000]
-    _simpan_acc(slug, peran, {'oleh': oleh, 'catatan': catatan} if setuju else None)
-    label = {'pm': 'PM', 'klien': 'klien'}[peran]
-    catat(slug, oleh, (f'ACC desain {label}' + (f': {catatan[:120]}' if catatan else '')) if setuju
-          else f'membatalkan ACC desain {label}')
+    contoh = baca_json(folder(slug) / 'contoh.json', {})
+
+    def ubah(p):
+        acc = p.setdefault('acc_desain', {})
+        if setuju:
+            acc['pm'] = {'oleh': oleh, 'catatan': catatan, 'waktu': sekarang(), 'contoh_waktu': contoh.get('waktu'),
+                         'brief_versi': contoh.get('brief_versi')}
+        else:
+            acc.pop('pm', None)
+    ubah_proyek(slug, ubah)
+    catat(slug, oleh, ('ACC desain PM' + (f': {catatan[:120]}' if catatan else '')) if setuju else 'membatalkan ACC desain PM')
     return info_acc(slug)
 
 
@@ -1917,24 +1906,6 @@ def slug_dari_kode(kode):
         if (baca_json(f, {}) or {}).get('contoh_kode') == kode:
             return f.parent.name
     return None
-
-
-def setuju_klien(kode, payload, ip=''):
-    """Publik (velocity.ai.id/preview-setuju): GET payload None -> status; POST -> klien menyetujui contoh versi ini.
-    Kode preview (slug + 6 hex acak) sudah jadi rahasia tautan yang dikirim PM ke klien."""
-    slug = slug_dari_kode(kode)
-    if not slug or not info_contoh(slug):
-        raise ValueError('tidak_ada')
-    if payload is not None:
-        if status_proyek(baca_json(folder(slug) / 'proyek.json', {})) != 'aktif':
-            raise ValueError('proyek_nonaktif')
-        if install_state(slug).get('status') in ('jalan', 'ok'):
-            raise ValueError('sudah_diinstall')
-        nama = ' '.join(str(payload.get('nama') or '').split())[:80] or 'Klien'
-        _simpan_acc(slug, 'klien', {'oleh': nama, 'via': 'tombol Setuju di preview', 'ip': ip})
-        catat(slug, nama, 'menyetujui contoh tampilan lewat tombol Setuju di halaman preview')
-    k = info_acc(slug).get('klien')
-    return {'setuju': bool(k and not k['gugur']), 'oleh': k['oleh'] if k else '', 'waktu': k['waktu'] if k else None}
 
 
 def path_contoh(slug, nama):
@@ -1975,42 +1946,6 @@ def kode_contoh(slug):
     return (baca_json(folder(slug) / 'proyek.json', {}) or {}).get('contoh_kode') or kode
 
 
-# Tombol "Setuju" klien, hanya di salinan yang terbit (pratinjau di dash tidak memuatnya). Kode = folder preview.
-SETUJU_HTML = """<div id="vd-setuju" style="position:fixed;left:12px;bottom:56px;z-index:2147483647;max-width:calc(100vw - 24px);
-font:500 13px/1.35 system-ui,sans-serif;color:#0f172a;background:#fff;border:1px solid #cbd5e1;border-radius:14px;
-box-shadow:0 6px 20px rgba(0,0,0,.18);padding:8px 10px"><button type="button" id="vd-setuju-buka" style="border:0;
-border-radius:999px;background:#16a34a;color:#fff;font:600 13px system-ui;padding:8px 14px;cursor:pointer">Setujui desain ini</button>
-<form id="vd-setuju-form" hidden style="width:260px;max-width:100%"><div style="display:grid;gap:6px"><b>Setujui desain ini?</b>
-<span style="color:#475569">Tim kami akan mulai mengerjakan sesuai tampilan ini.</span>
-<input id="vd-setuju-nama" maxlength="80" placeholder="Nama Anda (opsional)" aria-label="Nama Anda" style="font:inherit;
-padding:6px 8px;border:1px solid #cbd5e1;border-radius:8px"><span style="display:flex;gap:6px"><button type="submit"
-style="border:0;border-radius:8px;background:#16a34a;color:#fff;font:600 13px system-ui;padding:7px 12px;cursor:pointer">Ya, setuju</button>
-<button type="button" id="vd-setuju-batal" style="border:1px solid #cbd5e1;border-radius:8px;background:#fff;font:inherit;
-padding:7px 12px;cursor:pointer">Batal</button></span></div></form><span id="vd-setuju-pesan" role="status"></span></div>
-<script>(function(){var K="__KODE__",U="/preview-setuju",w=document.getElementById("vd-setuju"),b=document.getElementById("vd-setuju-buka"),
-f=document.getElementById("vd-setuju-form"),m=document.getElementById("vd-setuju-pesan");
-function hasil(d){if(d&&d.setuju){b.hidden=true;f.hidden=true;m.textContent="\\u2713 Desain disetujui"+(d.oleh&&d.oleh!=="Klien"?" oleh "+d.oleh:"")+". Terima kasih.";
-m.style.color="#166534";m.style.fontWeight="600"}}
-function galat(){m.textContent="Gagal mengirim. Coba lagi atau kabari tim kami lewat WhatsApp.";m.style.color="#b91c1c"}
-fetch(U+"?kode="+K).then(function(r){return r.json()}).then(hasil).catch(function(){});
-b.onclick=function(){b.hidden=true;f.hidden=false;m.textContent=""};
-document.getElementById("vd-setuju-batal").onclick=function(){f.hidden=true;b.hidden=false};
-f.onsubmit=function(e){e.preventDefault();fetch(U+"?kode="+K,{method:"POST",headers:{"Content-Type":"application/json"},
-body:JSON.stringify({nama:document.getElementById("vd-setuju-nama").value})}).then(function(r){if(!r.ok)throw 0;return r.json()}).then(hasil).catch(galat)};
-})();</script>
-"""
-
-
-def pasang_setuju(tujuan, kode):
-    for n in CONTOH_HALAMAN:
-        p = Path(tujuan) / n
-        if p.is_file():
-            html = p.read_text()
-            k = html.lower().rfind('</body>')
-            if k >= 0 and 'id="vd-setuju"' not in html:
-                p.write_text(html[:k] + SETUJU_HTML.replace('__KODE__', kode) + html[k:])
-
-
 def terbitkan_contoh(slug, oleh='Claude'):
     """rsync folder contoh/ ke server preview (lokal velocity.ai.id). -> {'ok', 'url', 'waktu', 'galat'} (juga disimpan di contoh.json)."""
     if not info_contoh(slug):
@@ -2029,10 +1964,7 @@ def terbitkan_contoh(slug, oleh='Claude'):
             Path(tujuan).mkdir(parents=True, exist_ok=True)
             r = subprocess.run(['rsync', '-rt', '--delete', '--chmod=D755,F644', f'{folder_contoh(slug)}/', tujuan],
                                capture_output=True, text=True, timeout=120)
-            if not r.returncode:
-                pasang_setuju(tujuan, kode)
         else:
-            # shortcut: tombol Setuju hanya dipasang di preview lokal (velocity.ai.id); host jauh perlu pasang_setuju lewat ssh
             # mkdir lewat ssh dulu (rsync --mkpath butuh rsync ≥3.2.3 di VPS)
             r = subprocess.run(ssh + [login, f"mkdir -p '{tujuan}'"], capture_output=True, text=True, timeout=40)
         if not r.returncode and not preview_lokal(k):

@@ -87,11 +87,10 @@ async function terbitkan() {
     emit('ubah')
   } catch (e) { status.value = { kelas: 'bahaya', teks: pesanGalat(e) } } finally { menerbitkan.value = false }
 }
-// ACC desain: PM 1 klik (keterangan opsional) → Install terbuka. Klien menekan "Setujui desain ini" di halaman preview =
-// catatan saja, tidak mengunci (25 Des). Kecocokan dengan referensi dinilai otomatis (contoh.kemiripan), PM tak perlu mencocokkan sendiri.
+// ACC desain: PM 1 klik (keterangan opsional) → Install terbuka; tidak ada ACC klien (26 Des).
+// Kecocokan dengan referensi dinilai otomatis (contoh.kemiripan), PM tak perlu mencocokkan sendiri.
 const acc = computed(() => c.value?.acc || {})
 const terpasang = computed(() => ['jalan', 'ok'].includes(props.d.install?.status))
-const sahPeran = (k) => !!acc.value[k] && !acc.value[k].gugur
 const ketPm = ref('')
 const peta = computed(() => c.value?.referensi?.peta || [])
 const mirip = computed(() => c.value?.kemiripan)
@@ -100,13 +99,13 @@ const situsRef = computed(() => (props.d.referensi || []).map((r) => r.domain))
 // Contoh lama (sebelum 15 Okt) tak punya catatan referensi; contoh baru: referensi disebut tapi tak satu pun dibuka
 const refTerlewat = computed(() => situsRef.value.length && (c.value?.referensi ? !c.value.referensi.dibuka?.length : true))
 const menyimpanAcc = ref(false)
-async function simpanAcc(peran, setuju) {
+async function simpanAcc(setuju) {
   status.value = { kelas: '', teks: '' }
-  if (!setuju && !(await konfirmasi({ judul: `Batalkan ACC ${peran === 'pm' ? 'PM' : 'klien'}?`, tombol: 'Batalkan', kelas: 'waspada',
-    teks: peran === 'pm' ? 'Install terkunci lagi sampai PM ACC ulang.' : 'Catatan persetujuan klien dihapus. Install tidak terpengaruh.' }))) return
+  if (!setuju && !(await konfirmasi({ judul: 'Batalkan ACC PM?', tombol: 'Batalkan', kelas: 'waspada',
+    teks: 'Install terkunci lagi sampai PM ACC ulang.' }))) return
   menyimpanAcc.value = true
   try {
-    await aksi(props.d.slug, 'acc_desain', { peran, setuju, catatan: ketPm.value })
+    await aksi(props.d.slug, 'acc_desain', { setuju, catatan: ketPm.value })
     ketPm.value = ''
     emit('ubah')
   } catch (e) { status.value = { kelas: 'bahaya', teks: pesanGalat(e) } } finally { menyimpanAcc.value = false }
@@ -180,7 +179,7 @@ async function salin() {
           <h3 id="h-acc">ACC desain</h3>
           <span class="pil" :class="acc.sah ? 'baik' : 'waspada'">{{ acc.sah ? 'disetujui PM' : 'belum di-ACC PM' }}</span>
         </div>
-        <p class="redup kecil">ACC PM wajib sebelum Install: agen meniru referensi klien (bila ada) lalu contoh ini. Pastikan klien sudah setuju, mis. lewat WA. Contoh dibuat ulang atau direvisi → PM ACC ulang.</p>
+        <p class="redup kecil">ACC PM wajib sebelum Install: agen meniru referensi klien (bila ada) lalu contoh ini. Contoh dibuat ulang atau direvisi → PM ACC ulang.</p>
         <p v-if="refTerlewat" class="pesan-status waspada">
           Bahan menyebut situs referensi <b>{{ situsRef.join(', ') }}</b>, tetapi {{ c.referensi ? 'Claude tidak membukanya' : 'contoh ini dibuat sebelum situs referensi diperiksa otomatis' }}.
           Buat ulang contoh supaya referensi dipetakan dan dinilai otomatis.
@@ -208,29 +207,17 @@ async function salin() {
         </div>
 
         <div class="langkah-acc">
-          <b>1. PM</b>
-          <template v-if="sahPeran('pm')">
+          <b>PM</b>
+          <template v-if="acc.sah">
             <span>✓ {{ acc.pm.oleh }} · {{ waktuLalu(acc.pm.waktu) }}<span v-if="acc.pm.catatan" class="redup"><br>“{{ acc.pm.catatan }}”</span></span>
-            <button v-if="!terpasang" type="button" class="tombol garis kecil" :disabled="menyimpanAcc || !namaSaya.trim()" @click="simpanAcc('pm', false)">Batalkan</button>
+            <button v-if="!terpasang" type="button" class="tombol garis kecil" :disabled="menyimpanAcc || !namaSaya.trim()" @click="simpanAcc(false)">Batalkan</button>
           </template>
           <template v-else>
             <span v-if="acc.pm?.gugur" class="redup kecil">ACC {{ acc.pm.oleh }} gugur karena contoh berubah.</span>
             <textarea v-model="ketPm" rows="2" maxlength="1000" aria-label="Keterangan PM (opsional)" :disabled="terpasang"
               placeholder="Keterangan untuk webmaster/agen (opsional), mis. warna hijau tua dipertahankan, menu Promo menyusul"></textarea>
-            <button type="button" class="tombol kecil" :disabled="menyimpanAcc || terpasang || !namaSaya.trim()" @click="simpanAcc('pm', true)">ACC PM</button>
+            <button type="button" class="tombol kecil" :disabled="menyimpanAcc || terpasang || !namaSaya.trim()" @click="simpanAcc(true)">ACC PM</button>
           </template>
-        </div>
-
-        <div class="langkah-acc">
-          <b>2. Klien (opsional)</b>
-          <template v-if="sahPeran('klien')">
-            <span>✓ {{ acc.klien.oleh }} menekan Setujui di halaman preview · {{ waktuLalu(acc.klien.waktu) }}</span>
-            <button v-if="!terpasang" type="button" class="tombol garis kecil" :disabled="menyimpanAcc || !namaSaya.trim()" @click="simpanAcc('klien', false)">Batalkan</button>
-          </template>
-          <span v-else class="redup">
-            <span v-if="acc.klien?.gugur">Persetujuan klien sebelumnya gugur karena contoh berubah. </span>
-            {{ urlKlien ? 'Menunggu klien menekan tombol hijau “Setujui desain ini” di tautan preview yang dikirim.' : 'Terbitkan contoh dulu, lalu kirim tautannya ke klien; klien menekan “Setujui desain ini” di halaman itu.' }}
-          </span>
         </div>
       </div>
     </template>
