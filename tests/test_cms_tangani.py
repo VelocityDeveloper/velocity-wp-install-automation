@@ -138,9 +138,24 @@ for alasan, tambah, harap in (
     c.sesudah_scan(H, s, time.time(), kamus=K)
     assert st('a') == harap, (alasan, tambah, st('a'))
 
+# Jenis alasan: dipilih, atau ditebak dari keterangan; 'lain' wajib keterangan
+assert c.ambil(H, ['a'], 'Niken', paksa=True) is None
+assert [c.tutup(H, 'a', 'tidak_bisa', 'Niken', x, jenis=j) for x, j in (('', []), ('', ['lain']), ('', ['ngawur']), ('', None))] == ['alasan_wajib'] * 4
+assert c.tutup(H, 'a', 'tidak_bisa', 'Niken', 'flatsome', jenis=['rilis', 'lisensi']) is None
+assert c.lihat(H)['a']['jenis'] == ['lisensi', 'rilis'] and c.lihat(H)['a']['teks'] == 'premium tanpa lisensi, belum ada rilis perbaikan: flatsome'
+assert c.tutup(H, 'a', 'menunggu', 'Niken', 'plugin berbayar: avada') is None and c.lihat(H)['a']['jenis'] == ['lisensi']
+assert c.lihat(H)['a']['teks'] == 'plugin berbayar: avada' and c.tebak_jenis('kuota penuh') == ['lain']
+# Tinjau: boleh oleh siapa pun, pemegang & waktu status tetap; hilang saat status diubah
+t0 = c.lihat(H)['a']['t']
+assert c.tinjau(H, 'a', 'Agus') is None
+x = c.lihat(H)['a']
+assert (x['oleh'], x['t'], x['status']) == ('Niken', t0, 'menunggu') and x['ditinjau'] and x['riwayat'][0]['oleh'] == 'Agus'
+assert c.tutup(H, 'a', 'selesai', 'Niken') is None and 'ditinjau' not in c.lihat(H)['a'] and c.tinjau(H, 'a', 'Agus') == 'tak_perlu_ditinjau'
+
 # API
 assert c.aksi({'server': H, 'path': 'a', 'aksi': 'ambil'})[1] == 400  # tanpa nama
 assert c.aksi({'server': H, 'path': 'a', 'aksi': 'ambil', 'oleh': 'Niken'})[1] == 200
+assert c.aksi({'server': H, 'path': 'a', 'aksi': 'tinjau', 'oleh': 'Niken'}) == ({'error': 'tak_perlu_ditinjau'}, 409)
 assert c.aksi({'server': H, 'path': 'a', 'aksi': 'ambil', 'oleh': 'Agus'})[1] == 409
 assert c.aksi({'server': '../x', 'path': 'a', 'aksi': 'ambil', 'oleh': 'Agus'})[1] == 400
 assert c.aksi({'server': H, 'path': 'a', 'aksi': 'lepas', 'oleh': 'Niken'})[0]['tangani']['a']['status'] == 'belum'

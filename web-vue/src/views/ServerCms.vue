@@ -49,7 +49,8 @@ const PESAN = {
   cadangan_db_gagal: 'Cadangan database gagal — situs tidak diubah.',
   sedang_ditangani: 'Situs ini baru saja diambil orang lain. Lihat kolom Penanganan, lalu ulangi bila memang perlu diambil alih.',
   bukan_pemegang: 'Situs ini sudah tidak Anda pegang (lewat 24 jam, diambil alih, atau dibuka lagi oleh scan). Ambil dulu.',
-  alasan_wajib: 'Isi alasannya dulu.',
+  alasan_wajib: 'Pilih alasannya dulu. "Lainnya" wajib diberi keterangan.',
+  tak_perlu_ditinjau: 'Status situs ini baru saja diubah, jadi tidak perlu ditinjau.',
   tidak_rentan: 'Situs ini tidak punya kerentanan atau PHP usang menurut scan terakhir.',
   cek_php_sedang_jalan: 'Masih ada cek PHP 8.3 lain yang berjalan. Coba lagi sebentar.',
   php83_tidak_ada: 'PHP 8.3 tidak terpasang di server ini.',
@@ -247,7 +248,14 @@ const TANGANI = {
   selesai: { label: 'Selesai', kelas: 'hijau' },
   tidak_bisa: { label: 'Tidak bisa', kelas: 'merah' },
 }
-const tanganiData = ref({}) // host → {path: {status, oleh, t, alasan, riwayat}}
+// Kode & urutan sama dengan JENIS_ALASAN di services/cms_tangani.py
+const ALASAN = { lisensi: 'Premium tanpa lisensi', rilis: 'Belum ada rilis perbaikan', ditutup: 'Ditutup di wordpress.org', domain: 'Domain belum diperpanjang', klien: 'Menunggu klien', lain: 'Lainnya' }
+const TINJAU_HARI = 90
+const TINJAU_HARI_KRITIS = 30
+const KET_TINJAU = `Sudah lebih dari ${TINJAU_HARI} hari (${TINJAU_HARI_KRITIS} hari bila ada celah kritis) sejak ditandai atau terakhir ditinjau. Cek apakah alasannya masih berlaku.`
+const perluTinjau = (s) => ['menunggu', 'tidak_bisa'].includes(s.tangani.status)
+  && Date.now() / 1000 - (s.tangani.ditinjau || s.tangani.t) > (s.hitung.kritis ? TINJAU_HARI_KRITIS : TINJAU_HARI) * 86400
+const tanganiData = ref({}) // host → {path: {status, oleh, t, alasan, jenis, teks, ditinjau, riwayat}}
 const simpanTangani = (host, peta) => { tanganiData.value = { ...tanganiData.value, [host]: peta } }
 async function muatTangani() {
   const host = terpilih.value?.host
@@ -259,9 +267,9 @@ const timerTangani = setInterval(() => { if (!document.hidden) muatTangani() }, 
 onBeforeUnmount(() => clearInterval(timerTangani))
 const milikSaya = (x) => x.status !== 'belum' && x.oleh === oleh.value.trim()
 const milikLain = (x) => x.status !== 'belum' && x.oleh !== oleh.value.trim()
-const ketTangani = (x) => `${TANGANI[x.status].label} · ${x.oleh} · ${tanggalWaktu(x.t)}${x.alasan ? ` · ${x.alasan}` : ''}`
-const ubah = reactive({ buka: false, s: null, aksi: 'selesai', alasan: '', galat: '' })
-const bukaUbah = (s) => Object.assign(ubah, { buka: true, s, aksi: s.tangani.status === 'dikerjakan' ? 'selesai' : s.tangani.status, alasan: s.tangani.status === 'dikerjakan' ? '' : s.tangani.alasan || '', galat: '' })
+const ketTangani = (x) => `${TANGANI[x.status].label} · ${x.oleh} · ${tanggalWaktu(x.t)}${x.teks ? ` · ${x.teks}` : ''}`
+const ubah = reactive({ buka: false, s: null, aksi: 'selesai', alasan: '', jenis: [], galat: '' })
+const bukaUbah = (s) => Object.assign(ubah, { buka: true, s, aksi: s.tangani.status === 'dikerjakan' ? 'selesai' : s.tangani.status, alasan: s.tangani.status === 'dikerjakan' ? '' : s.tangani.alasan || '', jenis: [...(s.tangani.jenis || [])], galat: '' })
 const perluAlasan = computed(() => ['menunggu', 'tidak_bisa'].includes(ubah.aksi))
 async function kirimTangani(s, isi) {
   const host = terpilih.value.host
@@ -299,9 +307,14 @@ async function cekPhp83(s) {
     const sisa = new Set(cekPhp.value); sisa.delete(s.path); cekPhp.value = sisa
   }
 }
+async function masihSama(s) {
+  if (!oleh.value.trim()) { Object.assign(pesan, { teks: PESAN.invalid_oleh, galat: true }); return }
+  const galat = await kirimTangani(s, { aksi: 'tinjau' })
+  Object.assign(pesan, { teks: galat || `${alamat(s)} ditandai sudah ditinjau, alasannya masih sama.`, galat: !!galat })
+}
 async function simpanUbah() {
-  if (perluAlasan.value && !ubah.alasan.trim()) { ubah.galat = PESAN.alasan_wajib; return }
-  ubah.galat = await kirimTangani(ubah.s, { aksi: ubah.aksi, alasan: ubah.alasan })
+  if (perluAlasan.value && (!ubah.jenis.length || (ubah.jenis.includes('lain') && !ubah.alasan.trim()))) { ubah.galat = PESAN.alasan_wajib; return }
+  ubah.galat = await kirimTangani(ubah.s, { aksi: ubah.aksi, alasan: ubah.alasan, ...(perluAlasan.value ? { jenis: ubah.jenis } : {}) })
   if (!ubah.galat) ubah.buka = false
 }
 
@@ -406,7 +419,7 @@ const situsTersaring = computed(() => {
   return situsKondisi.value
     .filter((s) => (f === 'semua' || (f === 'rentan' && s.ids.length) || (f === 'kritis' && s.hitung.kritis) || (f === 'tinggi' && s.hitung.tinggi)
       || (f === 'usang' && intiUsang(s)) || (f === 'php' && s.php_status === 'usang') || (f === 'php-segera' && s.php_status === 'segera') || (f === 'ditutup' && s.ditutup.length) || (f === 'hilang' && s.inti_hilang?.length) || f === `aman-${s.aman.lv}`))
-    .filter((s) => saringTangani.value === 'semua' || (perluTangani(s) && s.tangani.status === saringTangani.value))
+    .filter((s) => saringTangani.value === 'semua' || (saringTangani.value === 'tinjau' ? perluTinjau(s) : perluTangani(s) && s.tangani.status === saringTangani.value))
     .filter((s) => !q || alamat(s).toLowerCase().includes(q) || s.user.includes(q)
       || s.temuan.some((t) => t.slug.includes(q) || (t.nama || '').toLowerCase().includes(q)))
     .sort((a, b) => b.aman.lv - a.aman.lv || (TINGKAT[a.terburuk]?.urut ?? 9) - (TINGKAT[b.terburuk]?.urut ?? 9) || b.skor - a.skor || b.ids.length - a.ids.length || alamat(a).localeCompare(alamat(b)))
@@ -728,6 +741,7 @@ const cacheHasil = new Map()
               <select v-model="saringTangani" class="saring" aria-label="Saring penanganan">
                 <option value="semua">Semua penanganan</option>
                 <option v-for="(x, k) in TANGANI" :key="k" :value="k">{{ x.label }} ({{ hitungTangani(k) }})</option>
+                <option value="tinjau">Perlu ditinjau ({{ situsKondisi.filter(perluTinjau).length }})</option>
               </select>
             </div>
             <p v-if="!situsTersaring.length" class="bersih"><Ikon nama="centang" :ukuran="18" /> {{ filter === 'semua' ? 'Tidak ada situs WordPress.' : 'Tidak ada situs di saringan ini.' }}
@@ -776,8 +790,10 @@ const cacheHasil = new Map()
                       <td class="sel-tangani">
                         <template v-if="s.ids.length || s.php_status === 'usang' || s.tangani.status !== 'belum'">
                           <span class="lencana" :class="TANGANI[s.tangani.status].kelas">{{ TANGANI[s.tangani.status].label }}</span>
-                          <small v-if="s.tangani.status !== 'belum'" class="redup blok">{{ s.tangani.oleh }} · {{ tanggalWaktu(s.tangani.t) }}<template v-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
-                          <small v-else-if="s.tangani.oleh" class="redup blok">terakhir {{ s.tangani.oleh }}<template v-if="s.tangani.lewat_batas"> · lewat 24 jam</template><template v-else-if="s.tangani.alasan"> · {{ s.tangani.alasan }}</template></small>
+                          <span v-if="perluTinjau(s)" class="lencana kuning" :title="KET_TINJAU">PERLU DITINJAU</span>
+                          <small v-if="s.tangani.status !== 'belum'" class="redup blok">{{ s.tangani.oleh }} · {{ tanggalWaktu(s.tangani.t) }}<template v-if="s.tangani.teks"> · {{ s.tangani.teks }}</template><template v-if="s.tangani.ditinjau"> · ditinjau {{ tanggalWaktu(s.tangani.ditinjau) }}</template></small>
+                          <small v-else-if="s.tangani.oleh" class="redup blok">terakhir {{ s.tangani.oleh }}<template v-if="s.tangani.lewat_batas"> · lewat 24 jam</template><template v-else-if="s.tangani.teks"> · {{ s.tangani.teks }}</template></small>
+                          <button v-if="perluTinjau(s)" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`Masih sama ${alamat(s)}`" @click="masihSama(s)">Masih sama</button>
                           <button v-if="milikSaya(s.tangani)" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`Ubah status ${alamat(s)}`" @click="bukaUbah(s)">Ubah status</button>
                           <button v-else-if="s.ids.length || s.php_status === 'usang'" type="button" class="tombol garis kecil" :disabled="proses" :aria-label="`${milikLain(s.tangani) ? 'Ambil alih' : 'Ambil'} ${alamat(s)}`" @click="ambilSitus(s)">{{ milikLain(s.tangani) ? 'Ambil alih' : 'Ambil' }}</button>
                         </template>
@@ -794,7 +810,7 @@ const cacheHasil = new Map()
                         <p v-if="s.domain_exp" class="kuning-teks kecil-teks">Domain exp: {{ KET_EXP }}</p>
                         <p class="redup kecil-teks"><code>{{ s.path }}</code><template v-if="s.mu_plugin.length"> · mu-plugins: {{ s.mu_plugin.join(', ') }}</template></p>
                         <ul v-if="s.tangani.riwayat?.length" class="riwayat-tangani kecil-teks" aria-label="Riwayat penanganan">
-                          <li v-for="(r, i) in s.tangani.riwayat" :key="i">{{ tanggalWaktu(r.t) }} · <b>{{ TANGANI[r.status].label }}</b> · {{ r.oleh }}<span class="redup">{{ { claude: ' (lewat Claude)', scan: ' (otomatis dari scan)' }[r.lewat] || '' }}{{ r.alasan ? ` · ${r.alasan}` : '' }}</span></li>
+                          <li v-for="(r, i) in s.tangani.riwayat" :key="i">{{ tanggalWaktu(r.t) }} · <b>{{ TANGANI[r.status].label }}</b> · {{ r.oleh }}<span class="redup">{{ { claude: ' (lewat Claude)', scan: ' (otomatis dari scan)' }[r.lewat] || '' }}{{ r.teks ? ` · ${r.teks}` : '' }}</span></li>
                         </ul>
                         <button v-if="jobPerbaiki?.user === s.user" type="button" class="tombol garis kecil" disabled aria-busy="true"><span class="putar" aria-hidden="true" /> {{ labelLoading }} akun {{ s.user }}</button>
                         <button v-else-if="situsAkun(s.user).length > 1" type="button" class="tombol garis kecil" :disabled="proses" @click="bukaPerbaiki(s, true)"><Ikon nama="perisai" :ukuran="14" /> Perbaiki semua situs akun {{ s.user }} ({{ situsAkun(s.user).length }})</button>
@@ -971,8 +987,12 @@ const cacheHasil = new Map()
             <option value="tidak_bisa">Tidak bisa diperbaiki</option>
             <option value="lepas">Lepas (kembali ke Belum ditangani)</option>
           </select></label>
-        <label>Alasan{{ perluAlasan ? '' : ' (opsional)' }}
-          <input v-model="ubah.alasan" type="text" maxlength="200" :required="perluAlasan" placeholder="mis. domain belum diperpanjang"></label>
+        <fieldset v-if="perluAlasan" class="pilih-alasan">
+          <legend>Alasan (boleh lebih dari satu)</legend>
+          <label v-for="(label, k) in ALASAN" :key="k"><input v-model="ubah.jenis" type="checkbox" :value="k"> {{ label }}</label>
+        </fieldset>
+        <label>Keterangan{{ perluAlasan && ubah.jenis.includes('lain') ? '' : ' (opsional)' }}
+          <input v-model="ubah.alasan" type="text" maxlength="200" :required="perluAlasan && ubah.jenis.includes('lain')" placeholder="mis. nama plugin: flatsome"></label>
         <p v-if="ubah.aksi === 'selesai'" class="redup kecil-teks">Bila scan berikutnya masih menemukan kerentanan (atau PHP usang, bila itu alasan diambil), situs ini kembali ke Belum ditangani.</p>
         <p v-if="ubah.galat" class="pesan-status bahaya" role="alert">{{ ubah.galat }}</p>
         <div class="aksi-dialog">
@@ -1106,6 +1126,9 @@ tr.dibuka td { border-bottom-color: transparent; }
 .riwayat-tangani { list-style: none; margin: 0 0 10px; padding: 0; display: grid; gap: 3px; }
 .form-tangani, .form-tangani label { display: grid; gap: 6px; }
 .form-tangani { gap: 14px; }
+.pilih-alasan { display: grid; gap: 6px; margin: 0; padding: 0; border: 0; }
+.pilih-alasan legend { padding: 0; margin-bottom: 6px; }
+.form-tangani .pilih-alasan label { display: flex; align-items: center; gap: 8px; }
 .merah-teks { color: var(--bahaya); }
 .kuning-teks { color: var(--waspada); }
 .hijau-teks { color: var(--baik); }

@@ -4,7 +4,9 @@
   cms-tangani belum --server shiro -n 5
   cms-tangani cek domain.com ...
   cms-tangani ambil domain.com ... --oleh niken [--paksa]
-  cms-tangani selesai|menunggu|tidak_bisa|lepas domain.com ... --oleh niken [--alasan "..."]
+  cms-tangani selesai|menunggu|tidak_bisa|lepas domain.com ... --oleh niken [--jenis lisensi,rilis] [--alasan "..."]
+  cms-tangani tinjau domain.com ... --oleh niken     (sudah dicek, alasannya masih sama)
+Jenis alasan: lisensi | rilis | ditutup | domain | klien | lain; tanpa --jenis ditebak dari --alasan.
 Kode keluar 0 = semua berhasil, 1 = ada yang ditolak (bentrok, tak ditemukan, bukan pemegang)."""
 import argparse
 import json
@@ -16,14 +18,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent / 'services'))
 import cms_tangani as c  # noqa: E402
 
 p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-p.add_argument('aksi', choices=['belum', 'cek', 'ambil', 'selesai', 'menunggu', 'tidak_bisa', 'lepas'])
+p.add_argument('aksi', choices=['belum', 'cek', 'ambil', 'selesai', 'menunggu', 'tidak_bisa', 'lepas', 'tinjau'])
 p.add_argument('domain', nargs='*')
 p.add_argument('--server', default='')
 p.add_argument('--oleh', default='')
 p.add_argument('--alasan', default='')
+p.add_argument('--jenis', type=lambda x: x.split(','), help='pisahkan dengan koma')
 p.add_argument('--paksa', action='store_true', help='ambil alih dari orang lain; hanya bila user sudah mengiyakan')
 p.add_argument('-n', type=int, default=20)
 a = p.parse_args()
+if set(a.jenis or []) - set(c.JENIS_ALASAN):
+    p.error(f"--jenis harus dari: {', '.join(c.JENIS_ALASAN)}")
 
 server = {}
 for f in (c.CMS_DIR / 'hasil').glob('*.json'):
@@ -35,7 +40,7 @@ jam = lambda t: time.strftime('%d %b %H:%M', time.localtime(t))  # noqa: E731
 
 def tulis(d, s, e, awal=''):
     st = c.status(e)
-    ket = '' if st == 'belum' else f" oleh {e['oleh']} sejak {jam(e['t'])}" + (f" ({e['alasan']})" if e.get('alasan') else '')
+    ket = '' if st == 'belum' else f" oleh {e['oleh']} sejak {jam(e['t'])}" + (f" ({c.teks_alasan(e)})" if c.teks_alasan(e) else '')
     print(f"{awal}{s['domain']}{s.get('sub') or ''} [{d['server']}, {s['user']}] {st}{ket}")
 
 
@@ -77,8 +82,10 @@ for dom in dict.fromkeys(x.lower().strip('/') for x in a.domain):
         tolak = None
         if a.aksi == 'ambil':
             tolak = c.ambil(host, [s['path']], oleh, 'claude', a.paksa)
+        elif a.aksi == 'tinjau':
+            tolak = c.tinjau(host, s['path'], oleh, 'claude')
         elif a.aksi != 'cek':
-            tolak = c.tutup(host, s['path'], a.aksi, oleh, a.alasan, 'claude')
+            tolak = c.tutup(host, s['path'], a.aksi, oleh, a.alasan, 'claude', a.jenis)
         gagal = gagal or bool(tolak)
         tulis(d, s, (c._baca().get(host) or {}).get(s['path']), f"DITOLAK{'' if isinstance(tolak, list) else f' ({tolak})'}: " if tolak else '')
 sys.exit(1 if gagal else 0)

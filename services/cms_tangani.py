@@ -17,6 +17,10 @@ BATAS_KERJA = 24 * 3600
 MAKS_RIWAYAT = 20
 TUTUP = ('selesai', 'menunggu', 'tidak_bisa')
 WAJIB_ALASAN = ('menunggu', 'tidak_bisa')
+# Jenis alasan: {kode: (label, pola di keterangan bebas)}; label & urutan sama dengan ALASAN di ServerCms.vue
+JENIS_ALASAN = {'lisensi': ('premium tanpa lisensi', r'lisensi|berbayar'), 'rilis': ('belum ada rilis perbaikan', r'\brilis'),
+                'ditutup': ('ditutup di wordpress.org', r'\bditutup'), 'domain': ('domain belum diperpanjang', r'\bdomain'),
+                'klien': ('menunggu klien', r'\bklien'), 'lain': ('lainnya', r'(?!)')}
 # Akhir dukungan keamanan PHP (php.net/supported-versions); versi di bawah 8.2 sudah habis semua
 PHP_HABIS = {'8.2': '2026-12-31', '8.3': '2027-12-31', '8.4': '2028-12-31', '8.5': '2029-12-31'}
 PHP_SEGERA = 90 * 86400
@@ -92,7 +96,7 @@ def id_buntu(s, kamus):
 def _premium_lama(s, e, kamus):
     """(kunci, kunci berat) di komponen premium yang sudah rentan saat situs ditandai tanpa lisensi: update tetap tak bisa dipasang,
     jadi tak membuka ulang status. Berat = kritis atau sudah dieksploitasi, tetap membuka karena mungkin bisa ditambal sendiri."""
-    if 'lisensi' not in (e.get('alasan') or '').lower():
+    if 'lisensi' not in (e.get('jenis') or []):
         return set(), set()
     dulu = {i.rsplit('/', 1)[0] for i in e.get('ids') or [] if '/' in i}
     semua, berat = set(), set()
@@ -114,10 +118,22 @@ def status(e, kini=None):
     return e['status']
 
 
-def _catat(peta, path, st, oleh, lewat, alasan='', ids=None, buntu=()):
+def tebak_jenis(alasan):
+    """Jenis dari keterangan bebas: perintah cms-tangani tanpa --jenis, tab dash lama, dan data sebelum 28 Des 2026."""
+    return [k for k, (_, pola) in JENIS_ALASAN.items() if re.search(pola, alasan, re.I)] or ['lain']
+
+
+def teks_alasan(e):
+    """Alasan untuk dibaca orang: label jenis yang belum tersebut di keterangan, lalu keterangannya."""
+    alasan = e.get('alasan') or ''
+    label = [JENIS_ALASAN[k][0] for k in e.get('jenis') or [] if k != 'lain' and not re.search(JENIS_ALASAN[k][1], alasan, re.I)]
+    return ': '.join(x for x in (', '.join(label), alasan) if x)
+
+
+def _catat(peta, path, st, oleh, lewat, alasan='', ids=None, buntu=(), jenis=()):
     lama = peta.get(path) or {}
     t = int(time.time())
-    baris = {'status': st, 'oleh': oleh, 't': t, 'lewat': lewat, 'alasan': alasan}
+    baris = {'status': st, 'oleh': oleh, 't': t, 'lewat': lewat, 'alasan': alasan, 'jenis': list(jenis)}
     peta[path] = {**baris, 'ids': lama.get('ids', []) if ids is None else ids, 'buntu': list(buntu),
                   'riwayat': ([baris] + (lama.get('riwayat') or []))[:MAKS_RIWAYAT]}
 
@@ -141,13 +157,17 @@ def ambil(host, paths, oleh, lewat='dashboard', paksa=False):
     return _ubah(kerja)
 
 
-def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
+def tutup(host, path, st, oleh, alasan='', lewat='dashboard', jenis=None):
     """selesai/menunggu/tidak_bisa/lepas oleh pemegang situs itu. None = berhasil, selain itu kode galat."""
     alasan = re.sub(r'\s+', ' ', str(alasan or '')).strip()[:200]
     if st not in TUTUP + ('lepas',):
         return 'aksi_tidak_dikenal'
-    if st in WAJIB_ALASAN and not alasan:
-        return 'alasan_wajib'
+    if st in WAJIB_ALASAN:
+        jenis = [k for k in JENIS_ALASAN if k in jenis] if isinstance(jenis, list) else tebak_jenis(alasan)
+        if not jenis or ('lain' in jenis and not alasan):
+            return 'alasan_wajib'
+    else:
+        jenis = []
     hasil = _hasil(host)
     s = next((x for x in hasil.get('situs') or [] if x['path'] == path), {})
     ids, buntu = id_tangani(s, hasil.get('kerentanan')), id_buntu(s, hasil.get('kerentanan') or {})
@@ -157,7 +177,20 @@ def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
         e = peta.get(path)
         if status(e) == 'belum' or e['oleh'] != oleh:
             return 'bukan_pemegang'
-        _catat(peta, path, 'belum' if st == 'lepas' else st, oleh, lewat, alasan or ('dilepas' if st == 'lepas' else ''), ids, buntu)
+        _catat(peta, path, 'belum' if st == 'lepas' else st, oleh, lewat, alasan or ('dilepas' if st == 'lepas' else ''), ids, buntu, jenis)
+        return None
+    return _ubah(kerja)
+
+
+def tinjau(host, path, oleh, lewat='dashboard'):
+    """Sudah ditinjau dan alasannya masih sama: status & pemegang tetap, hitungan 'perlu ditinjau' mulai dari awal."""
+    def kerja(data):
+        e = (data.get(host) or {}).get(path)
+        if status(e) not in WAJIB_ALASAN:
+            return 'tak_perlu_ditinjau'
+        e['ditinjau'] = int(time.time())
+        e['riwayat'] = ([{'status': e['status'], 'oleh': oleh, 't': e['ditinjau'], 'lewat': lewat, 'alasan': 'ditinjau, masih sama'}]
+                        + (e.get('riwayat') or []))[:MAKS_RIWAYAT]
         return None
     return _ubah(kerja)
 
@@ -198,13 +231,14 @@ def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
 
 
 def lihat(host):
-    """{path: {status berlaku, oleh, t, alasan, lewat, riwayat}} untuk halaman."""
-    return {p: {**{k: x for k, x in e.items() if k not in ('ids', 'buntu')}, 'status': status(e), 'lewat_batas': status(e) != e['status']}
+    """{path: {status berlaku, oleh, t, alasan, jenis, teks, ditinjau, lewat, riwayat}} untuk halaman."""
+    return {p: {**{k: x for k, x in e.items() if k not in ('ids', 'buntu')}, 'status': status(e), 'lewat_batas': status(e) != e['status'],
+                'teks': teks_alasan(e), 'riwayat': [{**r, 'teks': teks_alasan(r)} for r in e.get('riwayat') or []]}
             for p, e in (_baca().get(host) or {}).items()}
 
 
 def aksi(payload):
-    """POST /api/servers/cms/tangani {server, path, aksi, alasan, paksa, oleh}; oleh diganti nama akun login."""
+    """POST /api/servers/cms/tangani {server, path, aksi, alasan, jenis, paksa, oleh}; oleh diganti nama akun login."""
     oleh = re.sub(r'[^\w .-]', '', str(payload.get('oleh') or ''))[:40].strip()
     if not oleh:
         return {'error': 'invalid_oleh'}, 400
@@ -220,8 +254,12 @@ def aksi(payload):
         bentrok = ambil(host, [path], oleh, paksa=payload.get('paksa') is True)
         if bentrok:
             return {'error': 'sedang_ditangani', 'bentrok': bentrok, 'tangani': lihat(host)}, 409
+    elif payload.get('aksi') == 'tinjau':
+        galat = tinjau(host, path, oleh)
+        if galat:
+            return {'error': galat}, 409
     else:
-        galat = tutup(host, path, payload.get('aksi'), oleh, payload.get('alasan'))
+        galat = tutup(host, path, payload.get('aksi'), oleh, payload.get('alasan'), jenis=payload.get('jenis'))
         if galat:
             return {'error': galat}, 409 if galat == 'bukan_pemegang' else 400
     return {'tangani': lihat(host)}, 200
