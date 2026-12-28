@@ -46,6 +46,19 @@ D = {'kerentanan': K, 'situs': [{'path': 'a', 'versi': '7', 'temuan': T}, {'path
 r = c._ringkas(D)
 assert (r['situs'], r['rentan'], r['kritis'], r['kerentanan'], r['domain_exp']) == (2, 1, 1, 1, 1)
 assert {k[0] for k in c._kritis(D)} == {'a'}
+# Telegram 'kerentanan baru': ID berganti dengan CVE sama = kunci sama
+def kunci_tg(i, cve):
+    return set(c._kritis({'kerentanan': {i: {'tingkat': 'kritis', 'cve': cve}}, 'situs': [{'path': 'a', 'temuan': [{**T[0], 'id': [i]}]}]}))
+
+
+assert kunci_tg('x', ['CVE-1']) == kunci_tg('y', ['CVE-1']) != kunci_tg('y', ['CVE-2'])
+# GP Premium: Font Library baru ada di 2.5.0; XSS 2.4.0 tertutup hanya bila mu-plugin tambalannya terpasang
+F, X, MU = {'cve': ['CVE-2026-66627']}, {'cve': ['CVE-2024-3469']}, ['velocity-tambalan-gp-premium.php']
+assert c.tak_berlaku(F, '2.4.0', []) and not c.tak_berlaku(F, '2.5.0', MU) and not c.tak_berlaku(F, None, [])
+assert c.tak_berlaku(X, '2.4.0', MU) and not c.tak_berlaku(X, '2.4.0', None) and not c.tak_berlaku({'cve': []}, '2.4.0', MU)
+R = {'cve': ['CVE-2026-9050']}
+assert [c.tak_berlaku(R, v, []) for v in ('6.7.55', '6.7.56', '6.8.2', '7.0.0', '7.0.14')] == [False, True, True, False, False]
+assert c.tak_berlaku({'cve': ['CVE-2026-9048']}, '6.8.2', []) and not c.tak_berlaku({'cve': ['CVE-2026-9048']}, '7.0.1', [])
 c.DOMAIN_EXP = c.LUAR.with_name('domain-exp.json')
 jawab = {'mati.com': True, 'hidup.com': False, 'putus.com': None}
 c.domain_exp = jawab.get

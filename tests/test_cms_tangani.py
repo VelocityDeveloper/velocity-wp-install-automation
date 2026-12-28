@@ -14,7 +14,7 @@ H = '1.2.3.4'
 
 
 def pasang(**ids):
-    s = [{'path': p, 'domain': p + '.com', 'user': p, 'temuan': [{'id': x}]} for p, x in ids.items()]
+    s = [{'path': p, 'domain': p + '.com', 'user': p, 'temuan': [{'jenis': 'plugin', 'slug': 'x', 'id': x}]} for p, x in ids.items()]
     (c.CMS_DIR / 'hasil').mkdir(exist_ok=True)
     (c.CMS_DIR / 'hasil' / f'{H}.json').write_text(json.dumps({'host': H, 'situs': s}))
     return s
@@ -92,6 +92,51 @@ c.sesudah_scan(H, s, time.time(), kamus=K)
 assert st('a') == 'belum' and c.lihat(H)['a']['alasan'] == 'rilis perbaikan sudah keluar' and 'buntu' not in c.lihat(H)['a']
 s[0]['temuan'][0]['ditutup'] = True
 assert c.id_buntu(s[0], K) == ['v1', 'v3']
+
+# ID berubah tapi CVE sama → bukan kerentanan baru; CVE lain → terbuka lagi
+def cve(**peta):
+    s = pasang(a=list(peta))
+    K = {i: {'cve': [x]} for i, x in peta.items()}
+    (c.CMS_DIR / 'hasil' / f'{H}.json').write_text(json.dumps({'host': H, 'situs': s, 'kerentanan': K}))
+    return s, K
+
+
+cve(lama='CVE-1')
+assert c.ambil(H, ['a'], 'Niken') is None and c.tutup(H, 'a', 'tidak_bisa', 'Niken', 'tanpa lisensi') is None
+mundur('a', 100)
+s, K = cve(ganti='CVE-1')
+c.sesudah_scan(H, s, time.time(), kamus=K)
+assert st('a') == 'tidak_bisa'
+s, K = cve(ganti='CVE-1', lain='CVE-2')
+c.sesudah_scan(H, s, time.time(), kamus=K)
+assert st('a') == 'belum' and c.lihat(H)['a']['alasan'] == 'kerentanan baru'
+
+
+# Premium tanpa lisensi: CVE baru di komponen yang sama tidak membuka ulang, kecuali kritis/dieksploitasi; komponen lain tetap membuka
+def premium(*temuan):
+    s = pasang(a=[])
+    s[0]['temuan'] = [{'jenis': 'plugin', 'slug': g, 'luar': luar, 'id': [x]} for g, luar, x, _ in temuan]
+    K = {x: {'cve': ['CVE-' + x], **v} for _, _, x, v in temuan}
+    (c.CMS_DIR / 'hasil' / f'{H}.json').write_text(json.dumps({'host': H, 'situs': s, 'kerentanan': K}))
+    return s, K
+
+
+LAMA = ('flatsome', True, '1', {'tingkat': 'sedang', 'belum_diperbaiki': True})
+for alasan, tambah, harap in (
+        ('premium tanpa lisensi: flatsome', ('flatsome', True, '2', {'tingkat': 'tinggi'}), 'tidak_bisa'),
+        ('premium tanpa lisensi: flatsome', ('flatsome', True, '2', {'tingkat': 'kritis'}), 'belum'),
+        ('premium tanpa lisensi: flatsome', ('flatsome', True, '2', {'tingkat': 'sedang', 'dieksploitasi': True}), 'belum'),
+        ('premium tanpa lisensi: flatsome', ('kirki', False, '2', {'tingkat': 'rendah'}), 'belum'),
+        ('premium tanpa lisensi: flatsome', ('avada', True, '2', {'tingkat': 'rendah'}), 'belum'),
+        ('belum ada rilis', ('flatsome', True, '2', {'tingkat': 'tinggi'}), 'belum'),
+        ('premium tanpa lisensi: flatsome', None, 'tidak_bisa'),  # rilis perbaikan keluar, tapi tanpa lisensi tak bisa dipasang
+        ('belum ada rilis', None, 'belum')):
+    premium(LAMA)
+    assert c.ambil(H, ['a'], 'Niken', paksa=True) is None and c.tutup(H, 'a', 'tidak_bisa', 'Niken', alasan) is None
+    mundur('a', 100)
+    s, K = premium(LAMA, tambah) if tambah else premium(LAMA[:3] + ({'tingkat': 'sedang'},))
+    c.sesudah_scan(H, s, time.time(), kamus=K)
+    assert st('a') == harap, (alasan, tambah, st('a'))
 
 # API
 assert c.aksi({'server': H, 'path': 'a', 'aksi': 'ambil'})[1] == 400  # tanpa nama

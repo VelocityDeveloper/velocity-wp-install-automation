@@ -108,6 +108,21 @@ _BERBAYAR = re.compile(r'\b(pro|premium)\b|\bversion\)', re.I)
 _DUA_EDISI = re.compile(r'\b(free|lite)\b|\b(and|&)\b.*\bpro\b|/\s*pro\b', re.I)
 
 
+# {CVE: (dari, sebelum)} versi yang TIDAK kena menurut catatan CVE/pembuatnya, padahal wpvulnerability menulis rentangnya terlalu lebar
+_TAK_KENA = {'CVE-2026-66627': ('0', '2.5.0'),  # GP Premium: Font Library baru ada di 2.5.0 (generatepress.com 29 Mei 2026)
+             'CVE-2026-9050': ('6.7.56', '7.0.0'),  # Slider Revolution: 6.0.0-6.7.55 dan 7.0.0-7.0.14
+             'CVE-2026-9048': ('0', '7.0.0'), 'CVE-2026-7542': ('0', '7.0.0'), 'CVE-2026-57678': ('0', '7.0.0')}  # hanya jalur 7.x
+# mu-plugin tambalan kita → CVE yang ditutupnya; berkasnya hilang dari situs = temuan muncul lagi
+_TAMBALAN_MU = {'velocity-tambalan-gp-premium.php': {'CVE-2024-3469'}}
+
+
+def tak_berlaku(v, versi, mu_plugin):
+    """Semua CVE entri ini belum ada di versi terpasang atau sudah ditutup mu-plugin tambalan di situs itu."""
+    tutup = {c for m in mu_plugin or [] for c in _TAMBALAN_MU.get(m, ())}
+    tutup |= {c for c, (dari, sebelum) in _TAK_KENA.items() if urai_versi(dari) <= (urai_versi(versi) or (9999,)) < urai_versi(sebelum)}
+    return bool(v.get('cve')) and set(v['cve']) <= tutup
+
+
 def edisi_lain(v, nama, versi):
     """Entri khusus edisi Pro/Premium (wpvulnerability memakai slug yang sama dengan edisi gratis wp.org,
     mis. 'Download Manager Pro <= 7.5.5' pada download-manager 3.3.x) → bukan untuk situs ini bila
@@ -345,7 +360,8 @@ def _cocokkan(job, inv):
             daftar, info = hasil.get((jenis, slug), ([], {}))
             # Inti: endpoint per versi → semua entri berlaku; plugin/tema: cek rentang versi
             kena = daftar if jenis == 'core' else [v for v in daftar
-                                                   if terkena(versi, v['op']) and not edisi_lain(v, nama, versi)]
+                                                   if terkena(versi, v['op']) and not edisi_lain(v, nama, versi)
+                                                   and not tak_berlaku(v, versi, s.get('mu_plugin'))]
             if not kena and not info.get('ditutup'):
                 continue
             for v in kena:
@@ -464,7 +480,7 @@ def _kerja(job, servers, key):
 
 
 def _kritis(data):
-    """{(path, slug, id): (domain, nama, versi, tingkat, judul)} untuk kerentanan kritis/tinggi di situs berdomain aktif."""
+    """{(path, slug, CVE atau id): (domain, nama, versi, tingkat, judul)} untuk kerentanan kritis/tinggi di situs berdomain aktif."""
     kamus = (data or {}).get('kerentanan') or {}
     out = {}
     for s in (data or {}).get('situs') or []:
@@ -472,7 +488,7 @@ def _kritis(data):
             for i in t['id']:
                 v = kamus.get(i, {})
                 if v.get('tingkat') in ('kritis', 'tinggi'):
-                    out[(s['path'], t['slug'], i)] = (s.get('domain') or s['path'], t['nama'], t['versi'], v['tingkat'], v.get('judul') or i)
+                    out[(s['path'], t['slug'], '|'.join(sorted(v.get('cve') or [])) or i)] = (s.get('domain') or s['path'], t['nama'], t['versi'], v['tingkat'], v.get('judul') or i)
     return out
 
 

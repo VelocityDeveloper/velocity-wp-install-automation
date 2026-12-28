@@ -55,8 +55,15 @@ def situs(host):
     return _hasil(host).get('situs') or []
 
 
-def id_rentan(s):
-    return sorted({i for t in s.get('temuan') or [] for i in t['id']})
+def _kunci(t, i, kamus):
+    """Pengenal tetap satu kerentanan: komponen + CVE. ID-nya ikut berubah saat wpvulnerability menambah sumber, dan
+    28 Des 2026 itu membuka 73 situs sebagai 'kerentanan baru' palsu. Tanpa CVE → ID apa adanya."""
+    cve = (kamus.get(i) or {}).get('cve')
+    return [f"{'core' if t['jenis'] == 'core' else t['slug']}/{x}" for x in cve] if cve else [i]
+
+
+def id_rentan(s, kamus=None):
+    return sorted({k for t in s.get('temuan') or [] for i in t['id'] for k in _kunci(t, i, kamus or {})})
 
 
 def php_status(versi, kini=None):
@@ -71,14 +78,32 @@ def php_status(versi, kini=None):
     return 'usang' if sisa <= 0 else 'segera' if sisa <= PHP_SEGERA else ''
 
 
-def id_tangani(s):
+def id_tangani(s, kamus=None):
     """Alasan situs boleh diambil: kerentanan CMS-nya, atau ID_PHP bila hanya PHP-nya yang usang."""
-    return id_rentan(s) or ([ID_PHP] if php_status(s.get('php')) == 'usang' else [])
+    return id_rentan(s, kamus) or ([ID_PHP] if php_status(s.get('php')) == 'usang' else [])
 
 
 def id_buntu(s, kamus):
     """Kerentanan yang belum bisa ditutup dengan update: belum ada rilis perbaikan atau plugin/temanya ditutup."""
-    return sorted({i for t in s.get('temuan') or [] for i in t['id'] if t.get('ditutup') or (kamus.get(i) or {}).get('belum_diperbaiki')})
+    return sorted({k for t in s.get('temuan') or [] for i in t['id'] if t.get('ditutup') or (kamus.get(i) or {}).get('belum_diperbaiki')
+                   for k in _kunci(t, i, kamus)})
+
+
+def _premium_lama(s, e, kamus):
+    """(kunci, kunci berat) di komponen premium yang sudah rentan saat situs ditandai tanpa lisensi: update tetap tak bisa dipasang,
+    jadi tak membuka ulang status. Berat = kritis atau sudah dieksploitasi, tetap membuka karena mungkin bisa ditambal sendiri."""
+    if 'lisensi' not in (e.get('alasan') or '').lower():
+        return set(), set()
+    dulu = {i.rsplit('/', 1)[0] for i in e.get('ids') or [] if '/' in i}
+    semua, berat = set(), set()
+    for t in s.get('temuan') or []:
+        if t.get('luar') and t['slug'] in dulu:
+            for i in t['id']:
+                v = kamus.get(i) or {}
+                semua.update(_kunci(t, i, kamus))
+                if v.get('tingkat') == 'kritis' or v.get('dieksploitasi'):
+                    berat.update(_kunci(t, i, kamus))
+    return semua, berat
 
 
 def status(e, kini=None):
@@ -100,7 +125,8 @@ def _catat(peta, path, st, oleh, lewat, alasan='', ids=None, buntu=()):
 def ambil(host, paths, oleh, lewat='dashboard', paksa=False):
     """Tandai semua path 'dikerjakan' oleh `oleh`. Ada yang dipegang orang lain → tak satu pun berubah dan daftar
     bentrok dikembalikan (kecuali paksa). None = berhasil."""
-    ids = {s['path']: id_tangani(s) for s in situs(host)}
+    hasil = _hasil(host)
+    ids = {s['path']: id_tangani(s, hasil.get('kerentanan')) for s in hasil.get('situs') or []}
 
     def kerja(data):
         peta = data.setdefault(host, {})
@@ -124,7 +150,7 @@ def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
         return 'alasan_wajib'
     hasil = _hasil(host)
     s = next((x for x in hasil.get('situs') or [] if x['path'] == path), {})
-    ids, buntu = id_tangani(s), id_buntu(s, hasil.get('kerentanan') or {})
+    ids, buntu = id_tangani(s, hasil.get('kerentanan')), id_buntu(s, hasil.get('kerentanan') or {})
 
     def kerja(data):
         peta = data.setdefault(host, {})
@@ -139,8 +165,9 @@ def tutup(host, path, st, oleh, alasan='', lewat='dashboard'):
 def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
     """Sesuaikan status dengan hasil scan yang inventarisnya dibaca sejak `mulai`. lengkap=False (sebagian kerentanan
     gagal dicek) → situs tanpa temuan belum tentu bersih, jadi tidak diselesaikan otomatis. tidak_bisa terbuka lagi begitu kerentanan yang dulu buntu punya rilis perbaikan."""
-    ids = {s['path']: id_rentan(s) for s in daftar}
+    ids = {s['path']: id_rentan(s, kamus) for s in daftar}
     buntu = {s['path']: id_buntu(s, kamus or {}) for s in daftar}
+    per_path = {s['path']: s for s in daftar}
     php_lama = {s['path'] for s in daftar if id_tangani(s) == [ID_PHP]}
 
     def kerja(data):
@@ -150,6 +177,7 @@ def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
             if path not in ids or st == 'belum' or e['t'] >= mulai:
                 continue
             kini = ids[path]
+            premium, berat = _premium_lama(per_path[path], e, kamus or {})
             if path in php_lama and ID_PHP in (e.get('ids') or []):
                 kini = [ID_PHP]  # diambil karena PHP: baru selesai sesudah PHP-nya naik
             if not kini:
@@ -158,9 +186,9 @@ def sesudah_scan(host, daftar, mulai, lengkap=True, kamus=None):
                 _catat(peta, path, 'selesai', e['oleh'], 'scan', 'bersih menurut scan', [])
             elif st == 'selesai':
                 _catat(peta, path, 'belum', e['oleh'], 'scan', 'PHP masih usang' if kini == [ID_PHP] else 'scan masih menemukan kerentanan', kini)
-            elif st in WAJIB_ALASAN and set(kini) - set(e.get('ids') or []):
+            elif st in WAJIB_ALASAN and set(kini) - set(e.get('ids') or []) - (premium - berat):
                 _catat(peta, path, 'belum', e['oleh'], 'scan', 'kerentanan baru', kini)
-            elif st == 'tidak_bisa' and kamus is not None and set(e.get('buntu') or []) & set(kini) - set(buntu[path]):
+            elif st == 'tidak_bisa' and kamus is not None and set(e.get('buntu') or []) & set(kini) - set(buntu[path]) - premium:
                 _catat(peta, path, 'belum', e['oleh'], 'scan', 'rilis perbaikan sudah keluar', kini)
             else:
                 continue
