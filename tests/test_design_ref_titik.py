@@ -18,4 +18,11 @@ assert m.design_ref('TEMPLATE YANG DIPILIH: toko27.velocitydeveloper.com (Toko S
 # Form berita: pilihan di baris sendiri lalu langsung disusul daftar (thenewscenter.asia)
 assert m.design_ref('Template yang dipilih:\nhttps://berita14.velocitydeveloper.com/\n'
                     'https://beritab1.velocitydeveloper.com/') == 'berita14'
+# sembilandua-news.com 29 Des: label kosong, daftar demo berita utuh -> dulu terbaca beritab1
+berita = '\n'.join(f'https://{n}.velocitydeveloper.com/' for n in ('beritab1', 'beritab2', 'berita1', 'berita2', 'berita3'))
+assert m.design_ref('Template yang dipilih:\n' + berita) == ''
+assert m.design_ref('Template yang dipilih:\n\nHYPERLINK "x"\n' + berita) == ''
+# Pilihan ditulis sebaris label, atau di baris sendiri di atas daftar yang sama
+assert m.design_ref('Template yang dipilih: berita3.velocitydeveloper.com\n' + berita) == 'berita3'
+assert m.design_ref('Template yang dipilih:\nhttps://beritab1.velocitydeveloper.com/\n' + berita) == 'beritab1'
 print('ok')
