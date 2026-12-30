@@ -19,6 +19,7 @@ Kabar web jadi yang disetujui di kartu dan sudah terkirim ke WA klien ikut dikir
   koreksi-web selesai [coba]     kirim email (lihat di bawah) + ubah status CRM ke "Selesai" untuk web yang kabarnya sudah terkirim (coba = hanya tampilkan)
   koreksi-web email [coba]       kirim email kabar web jadi yang sudah disetujui PM (coba = hanya tampilkan)
   koreksi-web konfirmasi <domain>  panggil bot PM untuk satu web sekarang juga
+  koreksi-web pindah [coba]      cek web staging yang sudah tampil di domain asli (coba = hanya tampilkan)
   koreksi-web lewati <domain>    tandai sudah dikoreksi (tidak dicek otomatis)
   koreksi-web klik | balas       dipanggil penerima klik /opt/velocity-muh-agen/telegram-erna.py (JSON di stdin)
   koreksi-web uji                tes mandiri tanpa jaringan
@@ -80,6 +81,7 @@ PER_PUTARAN = 3  # satu web +-5 menit; sisanya putaran berikutnya
 MAKS_COBA = 3
 UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'}
 MAKS_HALAMAN_LAIN = 12  # ±30 detik per halaman
+IZIN_CARI = 'Matikan opsi "cegah mesin pencari mengindeks" (Pengaturan > Membaca)'
 PHP_MIN = (8, 3)  # "PHP terbaru"; naikkan bila standar server naik
 BULAN = 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split()
 
@@ -693,6 +695,8 @@ def cek_pasti(x, o, hal, potret):
     if re.search(r'velocity\s*developer', polos(kaki), re.I) and not (tautan and all(
             re.search(r'target=["\']_blank', a) and re.search(r'href=["\']https://', a) for a in tautan)):
         p.append('Buat tautan "Design by Velocity Developer" di footer terbuka di tab baru dan memakai https')
+    if not staging and str(o.get('blog_public')) == '0':  # staging memang boleh tersembunyi
+        p.append(IZIN_CARI)
     nganggur = (o.get('plugin_nganggur') or []) + (o.get('tema_nganggur') or [])
     if nganggur:
         p.append('Hapus tema/plugin yang tidak dipakai: ' + ', '.join(nganggur[:8]))
@@ -1301,6 +1305,8 @@ def periksa(x):
         return manual(f"beranda tidak bisa dibuka (kode {hal['/'][0] or 'tidak tersambung'})")
     kerja, mulai = Path(tempfile.mkdtemp(prefix='koreksi-web-')), datetime.now().isoformat(timespec='seconds')
     try:
+        if x['url'].startswith(STAGING):
+            x['ciri'] = ciri(hal['/'][1])  # dipakai cek_pindah mengenali web ini di domain asli
         utama = pilih_halaman(hal)
         potret = potret_semua(x['url'], utama, kerja, [j for j, (k, _) in hal.items() if k == 200 and j not in utama][:MAKS_HALAMAN_LAIN])
         if 'pc-beranda' not in potret:
@@ -1345,6 +1351,74 @@ def periksa(x):
         shutil.rmtree(kerja, ignore_errors=True)
 
 
+# ---------- cek ulang sesudah web pindah ke domain asli ----------
+def ciri(h):
+    """[judul beranda, tema terpasang] — penanda web yang sama di staging & domain asli."""
+    m = re.search(r'(?is)<title[^>]*>(.*?)</title>', h)
+    return [polos(m[1]).strip() if m else '', sorted(set(re.findall(r'/wp-content/themes/([\w.-]+)/', h)))]
+
+
+def cek_domain_asli(x, hal):
+    """Butir yang baru bisa dicek di domain asli."""
+    url, beranda = f"https://{x['domain']}", hal['/'][1]
+    p = cek_alamat(url)
+    _, shell, docroot = lokasi(dict(x, catatan=''))
+    o = None
+    if shell:
+        try:
+            o = dalam(shell, docroot)
+        except (RuntimeError, OSError, subprocess.TimeoutExpired) as e:
+            print(f"pindah: {x['domain']}: {e}", file=sys.stderr)
+    if str((o or {}).get('blog_public')) == '0' or re.search(r'<meta[^>]+name=["\']robots["\'][^>]*noindex', beranda, re.I):
+        p.append(IZIN_CARI)
+    dns = subprocess.run(['dig', '+short', 'TXT', x['domain']], capture_output=True, text=True, timeout=30).stdout
+    if o and not o.get('gsc_berkas') and 'google-site-verification' not in beranda + dns:  # tanpa akses server, cara berkas tak terlihat
+        p.append('Pasang Webmaster Tools')
+    sisa = [j for j, (k, h) in hal.items() if k == 200 and STAGING.split('//')[1] in h.replace('\\/', '/')]
+    if sisa:
+        p.append('Ganti tautan/gambar yang masih mengarah ke velocitydatacenter.biz, halaman: ' + ', '.join(sisa[:5]))
+    return p
+
+
+def cek_pindah(kini, coba=False):
+    """Web yang dikoreksi di staging -> begitu tampil di domain asli dicek sekali, temuan dikabarkan ke grup koreksi."""
+    hari, batas = kini.date().isoformat(), (kini - timedelta(days=60)).isoformat()
+    with buka_status() as d:
+        antre = [(k, dict(w)) for k, w in d['web'].items()
+                 if w.get('url', '').startswith(STAGING) and w['status'] not in ('batal', 'lewat') and w.get('waktu', '') >= batas
+                 and not (c := d.get('pindah', {}).get(k, {})).get('selesai') and (coba or c.get('cek') != hari)]
+    dicek = 0
+    for k, w in antre:
+        if dicek >= 2:  # jelajah penuh pelan; sisanya putaran berikut
+            break
+        catat = {'cek': hari}
+        try:
+            kode, h = ambil(f"https://{w['domain']}/")
+            asal = w.get('ciri')
+            if not asal:
+                kode_s, h_s = ambil(w['url'] + '/')
+                asal = ciri(h_s) if kode_s == 200 else None
+            if kode == 200 and asal and asal[1] and ciri(h) == asal:
+                dicek += 1
+                poin = cek_domain_asli(w, jelajah(f"https://{w['domain']}"))
+                teks = (f"CEK SESUDAH PINDAH DOMAIN – {tgl(hari)}\n{w['domain'].upper()}\nhttps://{w['domain']}\nWebmaster: {w['webmaster']}\n\n"
+                        f"MASIH PERLU DIUBAH (mohon diteruskan ke webmaster):\n{daftar(poin)}")
+                if coba:
+                    print(teks if poin else f"pindah: {w['domain']} bersih")
+                    continue
+                if poin:
+                    tg(TG_BOT, 'sendMessage', chat_id=GRUP_KOREKSI, text=teks, disable_web_page_preview='true')
+                catat['selesai'] = True
+                print(f"pindah: {w['domain']} dicek ({len(poin)} poin)")
+            elif coba:
+                print(f"pindah: {w['domain']} belum tampil di domain asli (kode {kode})")
+        except Exception as e:  # satu web gagal tidak menahan yang lain; dicoba lagi besok
+            print(f"pindah: {w['domain']} gagal: {type(e).__name__}: {str(e)[:150]}", file=sys.stderr)
+        if not coba:
+            with buka_status() as d:
+                d.setdefault('pindah', {})[k] = catat
+
+
 def jalan():
     kini, perlu = datetime.now(), []
     cek_terkirim(kini)  # sebelum konfirmasi(): yang sudah dikabari tidak dipanggilkan bot
@@ -1356,6 +1430,10 @@ def jalan():
         crm = daftar_crm()
         with buka_status() as d:
             perlu = baru(d, crm, kini)
+        try:
+            cek_pindah(kini)
+        except Exception as e:  # tidak boleh menahan koreksi
+            print(f'pindah: gagal: {type(e).__name__}: {str(e)[:200]}', file=sys.stderr)
     sudah = set()
     while True:  # cek ulang didahulukan; klik yang masuk selama putaran ini ikut dikerjakan
         with buka_status() as d:
@@ -2258,6 +2336,8 @@ def main():
         cek_terkirim(datetime.now(), coba=len(a) == 2)
     elif a in (['email'], ['email', 'coba']):
         kirim_email(datetime.now(), coba=len(a) == 2)
+    elif a in (['pindah'], ['pindah', 'coba']):
+        cek_pindah(datetime.now(), coba=len(a) == 2)
     elif a == ['uji']:
         uji()
     elif len(a) == 2 and a[0] in ('coba', 'coba-ulang'):
