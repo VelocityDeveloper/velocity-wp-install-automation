@@ -79,6 +79,7 @@ UMUR_HARI = 7    # yang masuk "Menunggu koreksi" lebih lama dari ini = sisa lama
 PER_PUTARAN = 3  # satu web +-5 menit; sisanya putaran berikutnya
 MAKS_COBA = 3
 UA = {'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0 Safari/537.36'}
+MAKS_HALAMAN_LAIN = 12  # ±30 detik per halaman
 PHP_MIN = (8, 3)  # "PHP terbaru"; naikkan bila standar server naik
 BULAN = 'Jan Feb Mar Apr Mei Jun Jul Agu Sep Okt Nov Des'.split()
 
@@ -720,11 +721,15 @@ def cek_pasti(x, o, hal, potret):
         p.append('Aktifkan blokir login dari luar Indonesia')
     if not (isinstance(o['captcha_velocity'], dict) and o['captcha_velocity'].get('aktif')):
         p.append('Aktifkan captcha di form dan halaman login')
+    tanpa = form_tanpa_captcha(hal)
+    if tanpa:
+        p.append('Tambahkan captcha di form yang belum ada captchanya, halaman: ' + ', '.join(tanpa[:5]))
     if str(o['floating_bantuan_support']) == '0':
         p.append('Aktifkan tombol Bantuan Support di dasbor')
     if not staging and not o.get('gsc_berkas') and not re.search(r'google-site-verification', beranda):
         p.append('Pasang Webmaster Tools')
-    if 'berita biasa' not in x['paket'].lower() and o['nomor_whatsapp'] and not re.search(r'wa\.me/|api\.whatsapp\.com|whatsapp://|phone=\d', beranda):
+    if 'berita biasa' not in x['paket'].lower() and o['nomor_whatsapp'] and not any(
+            potret.get(n, {}).get('wa_mengambang', True) for n in ('pc-beranda',)):
         p.append('Pasang tombol WhatsApp mengambang')
     if 'berita' in x['paket'].lower() and 'custom' in x['paket'].lower() and o['tanpa_caption']:
         p.append(f"Tambahkan caption foto utama di {len(o['tanpa_caption'])} berita, contoh: \"{o['tanpa_caption'][0][:70]}\"")
@@ -735,6 +740,13 @@ def cek_pasti(x, o, hal, potret):
     if o['gambar_besar']:
         p.append(f"Kecilkan {o['gambar_besar']} gambar yang ukurannya di atas 300 KB")
     return p + cek_tampilan(hal, potret)
+
+
+def form_tanpa_captcha(hal):
+    """Halaman berisi form isian (pesan/email/sandi) tanpa captcha di dalamnya; form cari & keranjang tidak ikut."""
+    return [j for j, (k, h) in hal.items() if k == 200 and any(
+        re.search(r'<textarea|type=["\'](?:email|password)', f, re.I) and not re.search(r'captcha|turnstile', f, re.I)
+        for f in re.findall(r'(?is)<form\b.*?</form>', h))]
 
 
 def cek_alamat(url):
@@ -829,12 +841,12 @@ def pilih_halaman(hal):
     return pilih
 
 
-def potret_semua(base, jalur, kerja):
+def potret_semua(base, jalur, kerja, lain=()):
     """Potret berurutan (satu Chromium sekaligus) -> {nama: hasil cek}; gambar siap baca di kerja/*.jpg."""
     from PIL import Image
     hasil = {}
-    for n, j in enumerate(jalur):
-        for hp in (False, True):
+    # lain = halaman tambahan: cek mesin tampilan HP saja, tanpa gambar untuk AI
+    for n, j, hp in [(n, j, hp) for n, j in enumerate(jalur) for hp in (False, True)] + [(None, j, True) for j in lain]:
             nama = f"{'hp' if hp else 'pc'}-{re.sub(r'[^a-z0-9]+', '-', j.strip('/').lower()).strip('-')[:40] or 'beranda'}"
             png = kerja / f'{nama}.png'
             try:
@@ -846,6 +858,10 @@ def potret_semua(base, jalur, kerja):
             if c is None or not png.is_file():
                 continue
             hasil[nama] = c
+            if n is None:
+                for b in kerja.glob(f'{nama}*.png'):
+                    b.unlink()
+                continue
             im = Image.open(png).convert('RGB')
             lebar = 390 if hp else (1100 if n == 0 else 760)
             im = im.resize((lebar, max(1, im.height * lebar // im.width)))
@@ -1285,7 +1301,8 @@ def periksa(x):
         return manual(f"beranda tidak bisa dibuka (kode {hal['/'][0] or 'tidak tersambung'})")
     kerja, mulai = Path(tempfile.mkdtemp(prefix='koreksi-web-')), datetime.now().isoformat(timespec='seconds')
     try:
-        potret = potret_semua(x['url'], pilih_halaman(hal), kerja)
+        utama = pilih_halaman(hal)
+        potret = potret_semua(x['url'], utama, kerja, [j for j, (k, _) in hal.items() if k == 200 and j not in utama][:MAKS_HALAMAN_LAIN])
         if 'pc-beranda' not in potret:
             raise RuntimeError('beranda gagal dipotret')
         mesin = cek_tampilan(hal, potret) if o is None else cek_pasti(x, o, hal, potret)

@@ -101,6 +101,13 @@ const tautanTerlihat = () => [...document.querySelectorAll('a[href]')].filter((a
           gambar_rusak: rusak,
           menu,
           tombol_menu_hp: [...document.querySelectorAll(pemicu)].some(tampak),
+          // Tombol WA mengambang: elemen WA posisi fixed di paruh bawah layar (bukan sekadar tautan di footer).
+          wa_mengambang: [...document.querySelectorAll('a[href*="wa.me"], a[href*="whatsapp" i], [class*="whatsapp" i], [class*="floating-wa" i]')]
+            .some((el) => {
+              if (!tampak(el) || el.getBoundingClientRect().top < window.innerHeight / 2) return false;
+              for (let e = el; e; e = e.parentElement) if (getComputedStyle(e).position === 'fixed') return true;
+              return false;
+            }),
         };
       }, PEMICU_MENU);
       cek.scroll_horizontal = cek.lebar_dokumen > cek.lebar_layar + 2;
