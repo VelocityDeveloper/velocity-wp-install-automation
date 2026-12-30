@@ -720,7 +720,7 @@ def _reboot_simpan():
 # tujuan installer, CSF, WAF, atau antivirus. Entri = kolom server biasa + 'jenis' ('lokal' | 'backup').
 # Server hosting dari servers.json berjenis 'hosting'; jenis jadi tag pembeda di halaman Server.
 # Jenis 'vps' = node VPS velocity-cloud (Incus, mis. Matsuba): hanya Monitoring/Resource, tanpa Proteksi.
-# Jenis 'internal' = VPS internal kantor (Sumopod; bukan untuk klien, SSH user ubuntu): sama, tanpa Proteksi.
+# Jenis 'internal' = VPS internal kantor (Sumopod; bukan untuk klien, SSH user ubuntu): Monitoring + Proteksi (ufw + fail2ban).
 MONITOR_TAMBAHAN = Path('/var/lib/velocity/servers-monitor.json')
 JENIS_PC = ('lokal', 'backup')
 
@@ -831,11 +831,15 @@ def _daftar_server():
 def _server_proteksi():
     """Server hosting (CSF) + PC kantor (firewalld/ufw); agen memilih backend sendiri."""
     # Node VPS: firewall nftables dari pasang-node-publik.sh (DNAT relay ke VM), agen firewall tak boleh menyentuhnya
-    return [s for s in server_dipantau() if s.get('jenis') not in ('vps', 'internal')]
+    return [s for s in server_dipantau() if s.get('jenis') != 'vps']
 
 
 def _firewall_satu(srv, key, kode, perintah, batas=60):
-    cmd = perintah_server(srv, key, 'command -v python3 >/dev/null && exec python3 - || exec /usr/libexec/platform-python -')
+    remote = 'command -v python3 >/dev/null && exec python3 - || exec /usr/libexec/platform-python -'
+    if srv['user'] != 'root':
+        # sudo membuang SSH_CLIENT, padahal agen memakainya agar IP kantor tidak bisa diblokir
+        remote = 'exec sudo -n env SSH_CLIENT="$SSH_CLIENT" python3 -'
+    cmd = perintah_server(srv, key, remote)
     sandi = base64.b64encode(json.dumps(perintah).encode()).decode()
     hasil = {'host': srv['host'], 'name': srv['name'], 'jenis': srv.get('jenis', '')}
     try:
