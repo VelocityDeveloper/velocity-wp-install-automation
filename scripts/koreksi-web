@@ -1259,7 +1259,8 @@ def tandai(berkas, kotak):
         if lama.stat().st_mtime < time.time() - 60 * 86400:
             lama.unlink(missing_ok=True)
     tujuan = DIR_GAMBAR / f'{uuid.uuid4().hex}.jpg'
-    im.crop((max(0, x1 - px), max(0, y1 - py), min(im.width - 10, x2 + px), min(im.height, y2 + py)))  # 10 = celah magenta antar kolom potret.save(tujuan, quality=82)
+    # 10 = celah magenta antar kolom potret
+    im.crop((max(0, x1 - px), max(0, y1 - py), min(im.width - 10, x2 + px), min(im.height, y2 + py))).save(tujuan, quality=82)
     tujuan.chmod(0o644)
     return URL_GAMBAR + tujuan.name
 
@@ -2062,6 +2063,15 @@ def uji():
     assert b == ['Pasang favicon', 'ai satu'] and r == ['Kecilkan 2 gambar besar', 'ai dua', 'ai tiga', 'Pasang Webmaster Tools']
     c.update(ulang={'sebab': 'Shudqi menandai selesai', 'beres': b, 'jumlah': 5}, poin=r, status='menunggu')
     assert '2 dari 5 poin sudah beres' in teks_pm(c) and 'siap dicek akhir' in teks_pm(dict(c, status='bersih', poin=[]))
+    global DIR_GAMBAR
+    asli = DIR_GAMBAR
+    with tempfile.TemporaryDirectory() as tmp:  # gambar poin tampilan benar-benar tertulis
+        from PIL import Image
+        DIR_GAMBAR = Path(tmp) / 'keluar'
+        Image.new('RGB', (1000, 1400), 'white').save(Path(tmp) / 'a.jpg')
+        assert (DIR_GAMBAR / tandai(Path(tmp) / 'a.jpg', [100, 100, 500, 300]).rsplit('/', 1)[1]).is_file()
+        assert tandai(Path(tmp) / 'a.jpg', []) == ''
+    DIR_GAMBAR = asli
     p = {'perbaikan': 'x', 'gambar': '', 'yakin': True}
     assert saring_ai([dict(p, jenis='teks', kutipan='Hasil Hutan ,'), dict(p, jenis='teks', kutipan='karangan'), dict(p, jenis='tampilan', kutipan='', gambar='tidak.jpg')],
                      ['Jual Hasil Hutan , murah'], set()) == ['x']
