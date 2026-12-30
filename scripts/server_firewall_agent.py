@@ -16,6 +16,7 @@ import gzip
 import ipaddress
 import json
 import os
+import pwd
 import re
 import shutil
 import subprocess
@@ -572,8 +573,128 @@ def waf(p):
                             or any('Include /etc/velocity-waf/' in baca(f) for f in glob.glob('/etc/nginx/*.conf')) else None}
 
 
+OOM_SEBAB = '/var/lib/velocity/catat-error-web'  # <tanggal>.jsonl tulisan velocity-catat-error-web tiap 5 menit (kolom sebab sejak 30 Des 2026)
+OOM_TSV = '/var/lib/velocity/oom-tawar-upgrade.tsv'  # ditulis velocity-opcache-oom-jaga tiap menit
+
+
+SYSD = '/etc/systemd/system'
+DA_USERS = '/usr/local/directadmin/data/users'
+
+
+def opcache_nyala(svc):
+    """OPcache pool php-isolated-fpmXX@UID.service: templat 79-velocity-opcache-mati + daftar akun nyala /etc/velocity-opcache/<uid>
+    (shiro 23 Des, sanke 28 Des 2026); shiro juga 80-velocity-opcache-besar/-nyala per UID. Cara lama: 80-velocity-opcache-mati per UID."""
+    tpl = re.sub(r'@\d+\.service$', '@.service', svc)
+    d = '%s/%s.d/' % (SYSD, svc)
+    if os.path.isfile(d + '80-velocity-opcache-mati.conf'):
+        return False
+    if os.path.isfile('%s/%s.d/79-velocity-opcache-mati.conf' % (SYSD, tpl)):
+        uid = re.search(r'@(\d+)\.service$', svc).group(1)
+        return os.path.isfile('/etc/velocity-opcache/' + uid) or any(os.path.isfile(d + f) for f in ('80-velocity-opcache-besar.conf', '80-velocity-opcache-nyala.conf'))
+    return True
+
+
+def oom_aturan():
+    """Aturan yang menentukan OOM di server ini: batas RAM slice akun, max_children, OPcache, memory_limit."""
+    def modus(xs):
+        n = {}
+        for x in xs:
+            n[x] = n.get(x, 0) + 1
+        return sorted(n.items(), key=lambda x: -x[1])
+    maxs = [baca(f).strip() for f in glob.glob('/sys/fs/cgroup/user.slice/user-*.slice/memory.max')]
+    mc, svc = [], []
+    for f in glob.glob(DA_USERS + '/*/php/php-isolated-fpm*.conf'):
+        m = re.search(r'^pm\.max_children\s*=\s*(\d+)', baca(f), re.M)
+        if m:
+            mc.append(int(m.group(1)))
+        v = re.search(r'php-isolated-(fpm\d+)\.conf$', f)
+        try:
+            uid = pwd.getpwnam(f.split('/')[-3]).pw_uid
+        except KeyError:
+            continue
+        if v:
+            svc.append('php-isolated-%s@%d.service' % (v.group(1), uid))
+    return {'memory_max': [[('max' if x == 'max' else '%d MB' % (int(x) // 1048576)), n] for x, n in modus(maxs)][:2],
+            'max_children': modus(mc)[:3], 'pool': len(svc), 'opcache_nyala': sum(1 for x in svc if opcache_nyala(x)),
+            'opcache_cara': 'templat' if glob.glob(SYSD + '/php-isolated-fpm*@.service.d/79-velocity-opcache-mati.conf') else 'per akun'}
+
+
+def oom_sebab(batas):
+    """Penyebab OOM per domain utama akun sejak `batas` ('YYYY-MM-DD HH:MM:SS'): jumlah worker per pemicu, permintaan gagal
+    per jenis pengirim, dan bukti dari kejadian terbesar. Catatan sebelum 30 Des 2026 belum punya sebab → belum_dicatat."""
+    per = {}
+    for f in sorted(glob.glob(OOM_SEBAB + '/????-??-??.jsonl')):
+        if os.path.basename(f)[:10] < batas[:10]:
+            continue
+        for b in baca(f).splitlines():
+            if '"jenis": "oom"' not in b:
+                continue
+            try:
+                r = json.loads(b)
+                d, n, akhir = r['domain'], int(r['jumlah']), r['akhir']
+            except (ValueError, KeyError, TypeError):
+                continue
+            if akhir.replace('T', ' ') < batas:
+                continue
+            s = r.get('sebab') or {'pemicu': 'belum_dicatat'}
+            x = per.setdefault(d, {'pemicu': {}, 'gagal': {}, 'bukti': None})
+            x['pemicu'][s['pemicu']] = x['pemicu'].get(s['pemicu'], 0) + n
+            for k, v in (s.get('gagal') or {}).items():
+                x['gagal'][k] = x['gagal'].get(k, 0) + v
+            if s.get('minta') and (not x['bukti'] or n > x['bukti']['jumlah']):
+                x['bukti'] = dict(s, jumlah=n, awal=r.get('awal'), akhir=akhir)
+    for x in per.values():
+        x['pemicu'] = sorted(x['pemicu'].items(), key=lambda k: (k[0] == 'belum_dicatat', -k[1]))
+    return per
+
+
+def oom(p):
+    """Daftar OOM memcg per akun dari catatan penjaga OOM (velocity-opcache-oom-jaga, tiap menit) + aturan server."""
+    hari = max(1, min(14, int(p.get('hari') or 1)))
+    now = time.time()
+    batas = time.strftime('%Y-%m-%d %H:%M:%S', time.localtime(now - hari * 86400))
+    isi = baca(OOM_TSV).splitlines()
+    mulai = None
+    akun, harian, jam = {}, {}, {}
+    for b in isi:
+        k = b.split('\t')
+        if len(k) < 4:
+            continue
+        if mulai is None:
+            mulai = k[0]
+        if k[0] < batas:
+            continue
+        try:
+            t = int(time.mktime(time.strptime(k[0], '%Y-%m-%d %H:%M:%S')))
+            n = int(k[3])
+        except ValueError:
+            continue
+        x = akun.get(k[2])
+        if not x:
+            x = akun[k[2]] = {'akun': k[2], 'domain': (baca('%s/%s/domains.list' % (DA_USERS, k[2])).split() or [''])[0],
+                              'n': 0, 'menit': 0, 'terakhir': 0, 'n_jam': 0}
+        x['n'] += n
+        x['menit'] += 1
+        if t >= x['terakhir']:
+            x['terakhir'], x['service'] = t, k[1]
+        if t >= now - 3600:
+            x['n_jam'] += n
+        harian[k[0][:10]] = harian.get(k[0][:10], 0) + n
+        j = t - t % 3600
+        jam[j] = jam.get(j, 0) + n
+    sebab = oom_sebab(batas)
+    for x in akun.values():
+        x['sebab'] = sebab.get(x['domain'])
+        x['opcache'] = opcache_nyala(x['service'])
+        v = re.search(r'php-isolated-(fpm\d+)@', x['service'])
+        pool = baca('%s/%s/php/php-isolated-%s.conf' % (DA_USERS, x['akun'], v.group(1) if v else ''))
+        m = re.search(r'memory_limit\]\s*=\s*(\S+)', pool)
+        x['memory_limit'] = m.group(1) if m else None
+    return {'ok': True, 'hari': hari, 'ada': os.path.isfile(OOM_TSV), 'mulai': mulai, 'aturan': oom_aturan(),
+            'akun': sorted(akun.values(), key=lambda x: -x['n']), 'harian': sorted(harian.items()), 'jam': sorted(jam.items())}
+
 AKSI = {'ringkas': ringkas, 'cek': cek, 'blokir': blokir, 'lepas': lepas, 'izinkan': izinkan,
-        'cabut_izin': cabut_izin, 'atur': atur, 'log': log, 'waf': waf}
+        'cabut_izin': cabut_izin, 'atur': atur, 'log': log, 'waf': waf, 'oom': oom}
 
 
 # ---- PC kantor tanpa CSF: firewalld (PC Lokal, AlmaLinux) atau ufw (PC Backup, Ubuntu) ----
@@ -920,7 +1041,7 @@ def jalankan(kode):
             fungsi = lambda q: {'ok': False, 'error': 'port_hanya_csf'}
     if not fungsi:
         hasil = {'ok': False, 'error': 'aksi_tidak_dikenal'}
-    elif p.get('aksi') not in ('ringkas', 'atur', 'log', 'waf') and not jaringan(p.get('ip') or ''):
+    elif p.get('aksi') not in ('ringkas', 'atur', 'log', 'waf', 'oom') and not jaringan(p.get('ip') or ''):
         hasil = {'ok': False, 'error': 'ip_tidak_sah'}
     else:
         try:

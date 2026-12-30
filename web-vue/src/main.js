@@ -15,6 +15,7 @@ const ServerLimit = () => import('./views/ServerLimit.vue')
 const ServerCms = () => import('./views/ServerCms.vue')
 const ServerGuard = () => import('./views/ServerGuard.vue')
 const ServerLog = () => import('./views/ServerLog.vue')
+const ServerOom = () => import('./views/ServerOom.vue')
 const ServerReputasi = () => import('./views/ServerReputasi.vue')
 const ServerPantau = () => import('./views/ServerPantau.vue')
 const ServerSpam = () => import('./views/ServerSpam.vue')
@@ -54,6 +55,7 @@ const routes = [
   { path: '/server/limit', component: ServerLimit, meta: { judul: 'Limit Resource · VelocityGuard' } },
   { path: '/server/cms', component: ServerCms, meta: { judul: 'Kerentanan CMS · VelocityGuard' } },
   { path: '/server/cpguard', redirect: '/server/velocityguard' },
+  { path: '/server/oom', component: ServerOom, meta: { judul: 'OOM Akun · VelocityGuard' } },
   { path: '/server/log', component: ServerLog, meta: { judul: 'Log · VelocityGuard' } },
   { path: '/server/reputasi', component: ServerReputasi, meta: { judul: 'Reputasi IP · VelocityGuard' } },
   { path: '/server/pantau', component: ServerPantau, meta: { judul: 'Pantauan Realtime · VelocityGuard' } },
