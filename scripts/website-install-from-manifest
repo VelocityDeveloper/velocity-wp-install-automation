@@ -660,7 +660,8 @@ else
 fi
 
 # Final ownership/permissions pass: prevent root-owned files after WP-CLI, unzip, git, and backup.
-chown -R "$DA_USER:$DA_USER" "$DOCROOT"
+# Inti bersama (sanke/shiro): tautannya wajib tetap milik root, kalau tidak Apache menolaknya (403/404).
+find "$DOCROOT" \( -lname '/usr/local/share/vd-wp/*' -o -path "$DOCROOT/.vd-inti-bersama" \) -o -exec chown -h "$DA_USER:$DA_USER" {} +
 # Folder backup kini hanya ada kalau benar-benar dibuat backup.
 if [[ -d "$BACKUP_DIR" ]]; then chown -R "$DA_USER:$DA_USER" "$BACKUP_DIR"; fi
 find "$DOCROOT" -type d -exec chmod 755 {} +
