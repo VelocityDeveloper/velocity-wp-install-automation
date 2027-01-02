@@ -565,7 +565,7 @@ def bersihkan(el, dasar, asal, gambar):
         if tag == 'iframe':
             src = urllib.parse.urljoin(dasar, e.get('src') or e.get('data-src') or '')
             if re.search(r'youtube(-nocookie)?\.com/embed/|google\.[a-z.]+/maps|maps\.google\.', src):
-                keluar.append(f'<iframe src="{html.escape(src)}" width="100%" height="400" style="border:0" '
+                keluar.append(f'<iframe src="{html.escape(src)}" width="100%" height="400" style="border:0;width:100%;min-width:100%" '
                               'loading="lazy" allowfullscreen></iframe>')
             keluar.append(e_(e.tail))
             return

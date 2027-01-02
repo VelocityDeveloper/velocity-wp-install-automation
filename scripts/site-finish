@@ -527,7 +527,7 @@ if [[ -n "$MAP_QUERY" ]]; then
       # --user admin: tanpa user login, filter kses WordPress membuang iframe.
       wp post update "$kontak" --user="$ADMIN" --post_content="$content
 <!-- velocity-map -->
-<iframe src=\"https://www.google.com/maps?q=$MAP_QUERY&amp;z=$MAP_ZOOM&amp;output=embed\" width=\"100%\" height=\"380\" style=\"border:0\" loading=\"lazy\" title=\"Peta lokasi\"></iframe>" >/dev/null && save_md5 "$kontak" && echo "map_added:$MAP_STATUS" >&2
+<iframe src=\"https://www.google.com/maps?q=$MAP_QUERY&amp;z=$MAP_ZOOM&amp;output=embed\" width=\"100%\" height=\"380\" style=\"border:0;width:100%;min-width:100%\" loading=\"lazy\" title=\"Peta lokasi\"></iframe>" >/dev/null && save_md5 "$kontak" && echo "map_added:$MAP_STATUS" >&2
     fi
   fi
 fi

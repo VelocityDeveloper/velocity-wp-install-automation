@@ -184,7 +184,7 @@ if (!function_exists('{{PREFIX}}_render_kontak')) {
                 $zoom = is_array($peta) && !empty($peta['zoom']) ? (int) $peta['zoom'] : 15;
                 ?>
                 <iframe src="https://www.google.com/maps?q=<?php echo rawurlencode($titik); ?>&amp;z=<?php echo esc_attr($zoom); ?>&amp;output=embed"
-                    width="100%" height="320" style="border:0" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
+                    width="100%" height="320" style="border:0;width:100%;min-width:100%" loading="lazy" referrerpolicy="no-referrer-when-downgrade"
                     title="Peta lokasi <?php echo esc_attr({{PREFIX}}_data('nama')); ?>"></iframe>
             </div>
         </div>

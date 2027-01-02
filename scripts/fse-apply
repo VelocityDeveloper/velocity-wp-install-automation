@@ -2454,7 +2454,7 @@ def blok_peta(peta):
     src = (f"https://www.google.com/maps?q={urllib.parse.quote(str(peta['q']))}"
            f"&amp;z={int(peta.get('zoom') or 16)}&amp;output=embed")
     return blok('html', None, '<!-- velocity-map -->\n'
-                f'<iframe src="{src}" width="100%" height="380" style="border:0" loading="lazy" '
+                f'<iframe src="{src}" width="100%" height="380" style="border:0;width:100%;min-width:100%" loading="lazy" '
                 'title="Peta lokasi"></iframe>')
 
 
