@@ -475,20 +475,26 @@
         ketHasil: t => { const m = /bahasa: (\d+) teks berbahasa Indonesia/.exec(t);
           return m ? m[1] + ' teks diterjemahkan' : /bahasa: sudah_inggris/.test(t) ? 'sudah berbahasa Inggris' : null; },
         aktif: c => dan(tanpaDry(c), c.inggris) },
+      // Isi halaman & artikel jadi blok editor (permintaan user 2027-01-02, scripts/isi-blok).
+      { id: 'isiBlok', kol: 24, jalur: 1, nama: 'Isi jadi blok', ket0: 'halaman & artikel, situs baru saja',
+        mulai: /\] Isi jadi blok/, selesai: /^isi_blok: (ditulis:|dilewati:|gagal:)/m, gagal: /^isi_blok: gagal:/m,
+        ketHasil: t => { const m = /^isi_blok: ditulis:(\d+)/m.exec(t), g = (t.match(/^isi_blok: dibiarkan:/gm) || []).length;
+          return m ? m[1] + ' dikonversi' + (g ? ', ' + g + ' dibiarkan' : '') : /^isi_blok: dilewati:/m.test(t) ? 'dilewati: situs lama' : null; },
+        aktif: tanpaDry },
       // + permintaan klien di FORM 5 pesan tambahan (scripts/permintaan-form, keputusan user 2026-09-24):
       // belum ditandai selesai = "perlu dicek" berisi permintaannya.
-      { id: 'qa', kol: 24, jalur: 1, nama: 'Pemeriksaan akhir', ket0: 'SSL, menu, konten, permintaan form', mulai: /qa_result:/, selesai: /qa_result:/,
+      { id: 'qa', kol: 25, jalur: 1, nama: 'Pemeriksaan akhir', ket0: 'SSL, menu, konten, permintaan form', mulai: /qa_result:/, selesai: /qa_result:/,
         ketHasil: t => (/permintaan_form: belum_dikerjakan/.test(t) ? 'permintaan form klien belum dikerjakan'
           : /permintaan_form: sudah_dikerjakan/.test(t) ? 'permintaan form klien sudah dikerjakan' : null), aktif: tanpaDry },
-      { id: 'maint', kol: 25, jalur: 1, cek: true, nama: 'Masa pembelajaran?', mulai: /qa_result:/, aktif: tanpaDry,
+      { id: 'maint', kol: 26, jalur: 1, cek: true, nama: 'Masa pembelajaran?', mulai: /qa_result:/, aktif: tanpaDry,
         ket: c => (c.mode === 'finish' ? 'mode finish, tanpa maintenance'
           : c.maintLewat !== null ? (c.maintLewat ? 'ya' : 'tidak') : c.custom === null ? 'menunggu' : c.custom ? 'ya: paket custom' : 'tidak') },
-      { id: 'maintLewat', kol: 26, jalur: 0, nama: 'Tanpa maintenance', ket0: 'situs dibiarkan terbuka', mulai: /maintenance_dilewati/,
+      { id: 'maintLewat', kol: 27, jalur: 0, nama: 'Tanpa maintenance', ket0: 'situs dibiarkan terbuka', mulai: /maintenance_dilewati/,
         selesai: /maintenance_dilewati/, aktif: c => dan(hanyaMode('apply')(c), c.maintLewat ?? c.custom) },
-      { id: 'maintOn', kol: 26, jalur: 2, nama: 'Maintenance mode', ket0: 'halaman perawatan', mulai: /\] Maintenance mode/,
+      { id: 'maintOn', kol: 27, jalur: 2, nama: 'Maintenance mode', ket0: 'halaman perawatan', mulai: /\] Maintenance mode/,
         selesai: /maintenance: maintenance_(enabled|active|skip)/,
         aktif: c => dan(hanyaMode('apply')(c), (c.maintLewat ?? c.custom) === null ? null : !(c.maintLewat ?? c.custom)) },
-      { id: 'selesai', kol: 27, jalur: 1, nama: 'Selesai', ket0: 'laporan Telegram; project DP juga ke PM', mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: /, gagal: /\] FAILED: /, aktif: tanpaDry },
+      { id: 'selesai', kol: 28, jalur: 1, nama: 'Selesai', ket0: 'laporan Telegram; project DP juga ke PM', mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: /, gagal: /\] FAILED: /, aktif: tanpaDry },
       // Redesign situs lama (scripts/redesign + installer-runner INSTALL_MODE=redesign, keputusan user
       // 2026-09-29): salinan <domain>/new atau staging sudah dibuat `redesign siapkan`; desain FSE baru
       // mengikuti referensi subfolder "redesign <domain>", konten lama tetap, beranda baru.
@@ -557,7 +563,7 @@
         mulai: /\] (SUCCESS|FAILED): /, selesai: /\] SUCCESS: REDESIGN_SIAP/, gagal: /\] FAILED: /, aktif: hanyaMode('redesign') },
       // Trap EXIT runner (juga saat run gagal): berkas milik root dari WP-CLI dikembalikan ke user situs,
       // supaya pasang plugin/tema dari wp-admin tidak gagal (scripts/pemilik_wp.py, 2026-09-18).
-      { id: 'pemilik', kol: 28, jalur: 1, nama: 'Kepemilikan wp-content', ket0: 'chown ke user situs',
+      { id: 'pemilik', kol: 29, jalur: 1, nama: 'Kepemilikan wp-content', ket0: 'chown ke user situs',
         mulai: /\] Kepemilikan wp-content/, selesai: /pemilik: (wp_content_dirapikan|sudah_benar|dilewati)/,
         gagal: /pemilik: (gagal|chown_gagal)/,
         ketHasil: t => {
@@ -614,7 +620,7 @@
       ['isi', 'tampilan', 'tidak'], ['tampilan', 'menuForm'],
       ['isi', 'landingIsi', 'landing', c => dan(tanpaDry(c), c.landing)], ['landingIsi', 'menuForm'], ['menuForm', 'dokumenKlien'], ['dokumenKlien', 'paketTour'], ['paketTour', 'katalogProduk', 'Paket E/F', c => dan(tanpaDry(c), c.e === null ? null : c.e || c.f)], ['katalogProduk', 'fotoKlasik'],
       ['paketTour', 'fotoKlasik', '', c => dan(tanpaDry(c), c.e === null ? null : !(c.e || c.f))], ['fotoKlasik', 'beritaYoutube'], ['beritaYoutube', 'permintaan'],
-      ['permintaan', 'qa', '', c => dan(tanpaDry(c), c.toko === null ? null : !c.toko)], ['permintaan', 'mediaRapi'], ['mediaRapi', 'qa'], ['permintaan', 'warnaToko'], ['warnaToko', 'qa'], ['permintaan', 'bahasa', 'form: bahasa Inggris'], ['bahasa', 'qa'], ['qa', 'maint'], ['maint', 'maintLewat', 'ya'], ['maint', 'maintOn', 'tidak'],
+      ['permintaan', 'isiBlok', '', c => dan(tanpaDry(c), c.toko === null ? null : !c.toko)], ['permintaan', 'mediaRapi'], ['mediaRapi', 'isiBlok'], ['permintaan', 'warnaToko'], ['warnaToko', 'isiBlok'], ['permintaan', 'bahasa', 'form: bahasa Inggris'], ['bahasa', 'isiBlok'], ['isiBlok', 'qa'], ['qa', 'maint'], ['maint', 'maintLewat', 'ya'], ['maint', 'maintOn', 'tidak'],
       ['maint', 'selesai', 'finish', hanyaMode('finish')], ['maintLewat', 'selesai'], ['maintOn', 'selesai'],
       ['selesai', 'pemilik'],
       ['mode', 'rdCek', 'redesign'], ['rdCek', 'rdCadangan', 'ya'], ['rdCek', 'rdPublik', 'tidak'],

@@ -7,6 +7,7 @@
  * diam-diam, jadi hanya ketahuan dari tampilan (pelajaran birutourtravel.com).
  *
  * Pemakaian: cek-blok <berkas.html|.php> ...
+ *             cek-blok --ubah < isi.json   (lihat isi_blok.js)
  * Keluaran : "ok <berkas>" / "tidak_valid <berkas>: <blok>: <alasan>"
  * Kode keluar: 0 semua valid, 1 ada yang tidak valid, 3 alat belum terpasang.
  * Modul node dibaca dari VELOCITY_BLOCKVAL (bawaan /var/lib/velocity/tools/blockval).
@@ -105,6 +106,14 @@ function periksa(daftar, jejak, masalah) {
     }
     periksa(b.innerBlocks || [], `${jejak}${b.name} > `, masalah);
   }
+}
+
+// --ubah: HTML klasik dari stdin -> blok (scripts/isi-blok), memakai parser & pemeriksa yang sama.
+if (process.argv[2] === '--ubah') {
+  const buf = Buffer.from(require('./isi_blok.js')({ blocks, modul, periksa }));
+  // writeSync ke pipa bisa menulis sebagian atau EAGAIN.
+  for (let i = 0; i < buf.length;) { try { i += fs.writeSync(1, buf, i); } catch (e) { if (e.code !== 'EAGAIN') throw e; } }
+  process.exit(0);
 }
 
 let gagal = 0;

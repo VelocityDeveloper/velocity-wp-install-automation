@@ -1,0 +1,156 @@
+#!/usr/bin/env python3
+"""Isi halaman & artikel situs baru jadi blok editor, bukan satu blok Classic (permintaan user 2027-01-02).
+
+Pemakaian: isi-blok <manifest> [--buka | --coba]   (butuh WP_INSTALL_SSH_KEY_FILE)
+
+Dijalankan installer-runner dua kali:
+  --buka  sebelum konten ditulis: halaman yang masih sama dengan hasil konversi terakhir dikembalikan ke
+          HTML asal (meta _velocity_isi_klasik), karena penulis lain (site-finish, theme-paket-biasa,
+          youtube-video, ...) mencari penanda seperti <!-- velocity-kontak -->. Yang sudah disunting
+          orang tidak disentuh.
+  (biasa) sesudah semua langkah yang menulis teks: HTML -> blok lewat `cek-blok --ubah` (isi_blok.js).
+          Meta md5 pemilik isi (_velocity_*_md5) ikut diperbarui bila sebelumnya cocok, supaya run
+          berikutnya tetap tahu halaman itu belum disunting. Gagal = isi lama dipakai apa adanya.
+  --coba  hitung saja, tanpa menulis.
+
+Hanya instalasi baru; situs yang sudah ter-deploy sebelum fitur ini dilewati (tanda: opsi velocity_isi_blok).
+Beranda/halaman Beaver Builder dilewati.
+"""
+import importlib.machinery
+import importlib.util
+import json
+import os
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import cari_logo  # noqa: E402
+
+PHP_AWAL = r'''<?php
+$d = json_decode(file_get_contents($args[0]), true);
+if (empty($d['baru']) && !get_option('velocity_isi_blok')) { echo "isi_blok: dilewati:situs_sudah_terpasang\n"; return; }
+// Tanpa user login, kses membuang iframe peta saat menyimpan.
+$admin = get_users(['role' => 'administrator', 'number' => 1, 'fields' => 'ID']);
+if ($admin) { wp_set_current_user((int) $admin[0]); }
+$milik = ['_velocity_content_md5', '_velocity_fse_md5', '_velocity_claude_md5'];
+// wp post get (sumber md5 di skrip bash) menambah baris baru di akhir, PHP tidak: dua-duanya dipakai.
+$cocok = function ($id, $isi) use ($milik) {
+    $o = [];
+    foreach ($milik as $k) {
+        $v = get_post_meta($id, $k, true);
+        if ($v === md5($isi)) { $o[$k] = ''; } elseif ($v === md5($isi . "\n")) { $o[$k] = "\n"; }
+    }
+    return $o;
+};
+$simpan = function ($id, $isi) use ($cocok) {
+    $meta = $cocok($id, get_post_field('post_content', $id, 'raw'));
+    $r = wp_update_post(wp_slash(['ID' => $id, 'post_content' => $isi]), true);
+    $kini = get_post_field('post_content', $id, 'raw');
+    if (is_wp_error($r)) { return false; }
+    foreach ($meta as $k => $akhir) { update_post_meta($id, $k, md5($kini . $akhir)); }
+    return $kini === $isi;
+};
+'''
+
+PHP_BUKA = PHP_AWAL + r'''
+$n = 0;
+foreach (get_posts(['post_type' => ['page', 'post'], 'post_status' => 'any', 'numberposts' => -1, 'meta_key' => '_velocity_isi_klasik']) as $p) {
+    if (get_post_meta($p->ID, '_velocity_isi_blok_md5', true) === md5($p->post_content)) {
+        if (!$simpan($p->ID, get_post_meta($p->ID, '_velocity_isi_klasik', true))) { $simpan($p->ID, $p->post_content); echo "isi_blok: gagal_buka:{$p->ID}\n"; continue; }
+        $n++;
+    }
+    delete_post_meta($p->ID, '_velocity_isi_klasik'); delete_post_meta($p->ID, '_velocity_isi_blok_md5');
+}
+echo "isi_blok: dibuka:$n\n";
+'''
+
+PHP_AMBIL = PHP_AWAL + r'''
+$o = [];
+foreach (get_posts(['post_type' => ['page', 'post'], 'post_status' => ['publish', 'draft', 'private', 'pending', 'future'], 'numberposts' => -1]) as $p) {
+    if (trim($p->post_content) === '' || get_post_meta($p->ID, '_fl_builder_enabled', true)) { continue; }
+    foreach (parse_blocks($p->post_content) as $b) {
+        if (!$b['blockName'] && trim($b['innerHTML']) !== '') { $o[$p->ID] = $p->post_content; break; }
+    }
+}
+echo '@@JSON@@' . wp_json_encode(['wadah' => wp_theme_has_theme_json(), 'isi' => (object) $o]) . '@@JSON@@';
+'''
+
+PHP_TULIS = PHP_AWAL + r'''
+$n = 0;
+foreach ($d['isi'] as $id => $x) {
+    $lama = get_post_field('post_content', $id, 'raw');
+    if (md5($lama) !== $x['md5']) { echo "isi_blok: dibiarkan:$id:berubah_saat_diproses\n"; continue; }
+    if (!$simpan($id, $x['isi'])) { $simpan($id, $lama); echo "isi_blok: dibiarkan:$id:gagal_simpan\n"; continue; }
+    update_post_meta($id, '_velocity_isi_klasik', wp_slash($lama));
+    update_post_meta($id, '_velocity_isi_blok_md5', md5($x['isi']));
+    $n++;
+}
+update_option('velocity_isi_blok', gmdate('c'), false);
+echo "isi_blok: ditulis:$n\n";
+'''
+
+
+def muat(nama, berkas):
+    loader = importlib.machinery.SourceFileLoader(nama, str(berkas))
+    modul = importlib.util.module_from_spec(importlib.util.spec_from_loader(nama, loader))
+    loader.exec_module(modul)
+    return modul
+
+
+def ke_blok(data):
+    """{"wadah": bool, "isi": {id: html}} -> {id: {"isi": blok} | {"gagal": alasan}}"""
+    r = subprocess.run([str(HERE / 'cek-blok'), '--ubah'], input=json.dumps(data).encode(),
+                       capture_output=True, timeout=300)
+    if r.returncode != 0:
+        raise RuntimeError((r.stderr or r.stdout).decode(errors='replace').strip()[-200:])
+    return json.loads(r.stdout)
+
+
+def main():
+    args = [a for a in sys.argv[1:] if not a.startswith('--')]
+    if len(args) != 1:
+        print(__doc__)
+        return 2
+    import hashlib
+    finish = muat('site_finish', HERE / 'site-finish')
+    bahasa = muat('bahasa_situs', HERE / 'bahasa-situs')
+    cfg = bahasa.muat('ai_content_generator', HERE / 'ai-content-generator.py').read_manifest(args[0])
+    domain, user = cfg.get('domain', ''), cfg.get('da_user', '')
+    ssh = finish.ssh_command(cfg, os.environ.get('WP_INSTALL_SSH_KEY_FILE', '/root/.ssh/id_ed25519'))
+    docroot = finish.docroot(domain, user)
+    dasar = {'baru': not cari_logo.sudah_terpasang(domain)}
+
+    def php(skrip, data):
+        return bahasa.jalankan_php(ssh, docroot, user, skrip, data)
+
+    if '--buka' in sys.argv:
+        print(php(PHP_BUKA, dasar).strip())
+        return 0
+    keluar = php(PHP_AMBIL, dasar)
+    m = re.search(r'@@JSON@@(.*)@@JSON@@', keluar, re.S)
+    if not m:
+        print(keluar.strip()[:300] if 'isi_blok: dilewati' in keluar else 'isi_blok: gagal:ambil ' + keluar.strip()[:300])
+        return 0 if 'isi_blok: dilewati' in keluar else 1
+    data = json.loads(m.group(1))
+    hasil = ke_blok(data) if data['isi'] else {}
+    for pid, h in hasil.items():
+        if 'gagal' in h:
+            print(f"isi_blok: dibiarkan:{pid}:{h['gagal'][:160]}")
+    tulis = {pid: {'isi': h['isi'], 'md5': hashlib.md5(data['isi'][pid].encode()).hexdigest()}
+             for pid, h in hasil.items() if 'isi' in h}
+    if '--coba' in sys.argv:
+        print(f'isi_blok: coba:{len(tulis)} dari {len(hasil)}')
+        return 0
+    print(php(PHP_TULIS, {**dasar, 'isi': tulis}).strip())
+    return 0
+
+
+if __name__ == '__main__':
+    try:
+        sys.exit(main())
+    except Exception as err:  # noqa: BLE001
+        print(f'isi_blok: gagal:{type(err).__name__}:{err}')
+        sys.exit(1)

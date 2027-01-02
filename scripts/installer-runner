@@ -443,6 +443,7 @@ fi
 if [[ "$MODE" == "child-theme" ]]; then
   [[ -f "$MANIFEST" ]] || { printf '[%s] child_theme: manifest_missing\n' "$(date -Is)" >> "$LOG"; exit 2; }
   printf '[%s] Tema desain\n' "$(date -Is)" >> "$LOG"
+  /usr/bin/python3 "$SCRIPTS/isi-blok" --buka "$MANIFEST" >> "$LOG" 2>&1 || true
   if paket_desain_custom; then
     jalur_tema
     paket_g_tema
@@ -456,6 +457,7 @@ if [[ "$MODE" == "child-theme" ]]; then
     /usr/bin/python3 "$SCRIPTS/paket-g-konten" "$MANIFEST" >> "$LOG" 2>&1 || true
     tampilan_klasik
   fi
+  /usr/bin/python3 "$SCRIPTS/isi-blok" "$MANIFEST" >> "$LOG" 2>&1 || true
   rapikan_pemilik
   exit $rc
 fi
@@ -685,6 +687,10 @@ if [[ "$MODE" == "apply" || "$MODE" == "finish" ]]; then
   #                                     VD Marketplace -> konten AI -> produk -> beranda marketplace
   # vd-store & vd-store-settings melewati sendiri paket yang bukan toko online, jadi di Paket G,
   # Portal Berita Custom & paket biasa non-toko pemanggilannya hanya mencetak "dilewati".
+  # Isi halaman & artikel disimpan sebagai blok di akhir run (scripts/isi-blok, permintaan user
+  # 2027-01-02). Run ulang membukanya lagi ke HTML asal dulu, karena penulis di bawah mencari
+  # penandanya; halaman yang sudah disunting orang tidak disentuh.
+  /usr/bin/python3 "$SCRIPTS/isi-blok" --buka "$MANIFEST" >> "$LOG" 2>&1 || true
   pasang_vd_store
   # Toko Online biasa (keputusan user 2026-09-23): sesudah halaman VD Store digenerate, menu utama
   # = Beranda, Produk, Pricelist, Keranjang, Cek Ongkir, Tracking Order, Berita. Paket lain &
@@ -754,6 +760,9 @@ if [[ "$MODE" == "apply" || "$MODE" == "finish" ]]; then
   # Situs berbahasa Indonesia dilewati skripnya sendiri.
   echo "[$(date -Is)] Bahasa situs" >> "$LOG"
   /usr/bin/python3 "$SCRIPTS/bahasa-situs" "$MANIFEST" >> "$LOG" 2>&1 || true
+  # Harus sesudah semua langkah yang menulis isi, sebelum QA.
+  echo "[$(date -Is)] Isi jadi blok" >> "$LOG"
+  /usr/bin/python3 "$SCRIPTS/isi-blok" "$MANIFEST" >> "$LOG" 2>&1 || true
   qa=$(/usr/bin/python3 "$SCRIPTS/site-qa" "$DOMAIN" 2>>"$LOG" | tail -1 || true)
   echo "qa_result: $qa" >> "$LOG"
   problems=$(python3 -c 'import json, sys
